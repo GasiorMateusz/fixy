@@ -1,0 +1,13 @@
+[project]
+name = "fixy"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "pydantic",
+    "pydantic-ai",
+    "rich",
+    "python-dotenv>=1.2.2",
+    "ruff>=0.15.8",
+]
