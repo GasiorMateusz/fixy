@@ -12,15 +12,15 @@ def get_llm_service(
     mock_custom_result: Optional[Any] = None
 ) -> LLMServiceInterface:
     """
-    Fabryka wstrzykująca zależność dla LLM Service.
-    Oddziela tworzenie instancji usługi oraz ładowanie konfiguracji (.env) 
-    od fizycznej implementacji domenowej Orkiestratora i CLI.
+    Factory for dependency injection of the LLM Service.
+    Separates the service instance creation and configuration loading (.env) 
+    from the physical domain implementation of Orchestrator and CLI.
     
-    :param mock_mode: Przełącznik na dedykowaną zmockowaną implementację offline (Dry-Run, testy).
-    :param config: Opcjonalny nadpis limitów generacji (LLMConfig).
-    :param exec_config: Opcjonalny nadpis środowiska uruchomieniowego (ExecutionConfig).
-    :param mock_custom_result: Sztywno wymagany obiekt do zwrotu w mockowanym zapytaniu.
-    :return: Instancja implementująca polimorficzny LLMServiceInterface.
+    :param mock_mode: Switch to a dedicated mocked offline implementation (Dry-Run, tests).
+    :param config: Optional generation limits override (LLMConfig).
+    :param exec_config: Optional runtime environment override (ExecutionConfig).
+    :param mock_custom_result: Strictly required object to return in a mocked query.
+    :return: Instance implementing the polymorphic LLMServiceInterface.
     """
     if mock_mode:
         return MockLLMService(
@@ -28,7 +28,7 @@ def get_llm_service(
             custom_result=mock_custom_result
         )
     
-    # Powołanie fizycznej usługi kierowanej w środowisko płatne.
+    # Instantiation of the physical service directed to a paid environment.
     return OpenRouterLLMService(
         config=config, 
         exec_config=exec_config

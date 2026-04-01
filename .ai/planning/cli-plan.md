@@ -1,95 +1,95 @@
-# Implementation Plan: Warstwa CLI i CLICallbackProtocol
+# Implementation Plan: CLI Layer and CLICallbackProtocol
 
 <analysis>
 
-## Analiza wstępna
+## Preliminary Analysis
 
-### 1. Rola w pętli rozumowania (Reasoning Loop)
-Warstwa CLI to **jedyny punkt kontaktu użytkownika z systemem "fixy"**. Nie jest agentem AI — jest deterministyczną warstwą I/O, która:
-- Parsuje argumenty wiersza poleceń (`fixy run <path-to-md> [-targets <file>...]`).
-- Uruchamia asynchroniczny pipeline: Parser → AST Minimizer → Orkiestrator.
-- Implementuje `CLICallbackProtocol` — interfejs 6 metod wywołań zwrotnych zdefiniowany w planie Orkiestratora (§3.1, linia 212; §Krok 3, linie 624-646). Dzięki temu Orkiestrator komunikuje się z użytkownikiem bez wiedzy o szczegółach renderowania terminala.
-- Prezentuje dane Rich'em: tabele (plan), syntax-highlighted diff, kolorowe trace logi, spinnery (czekanie na LLM).
-- Realizuje Human-in-the-Loop (HITL): approval Y/N, input klaryfikacyjny, zatwierdzenie commitu.
+### 1. Role in the Reasoning Loop
+The CLI layer is the **sole point of user contact with the "fixy" system**. It is not an AI agent — it's a deterministic I/O layer that:
+- Parses command line arguments (`fixy run <path-to-md> [-targets <file>...]`).
+- Initiates the asynchronous pipeline: Parser → AST Minimizer → Orchestrator.
+- Implements `CLICallbackProtocol` — an interface of 6 callback methods defined in the Orchestrator plan (§3.1, line 212; §Step 3, lines 624-646). This allows the Orchestrator to communicate with the user without knowing terminal rendering details.
+- Presents data using Rich: tables (plan), syntax-highlighted diffs, colorful trace logs, spinners (waiting for LLM).
+- Realizes Human-in-the-Loop (HITL): Y/N approval, clarification input, commit approval.
 
-CLI **nie** wykonuje żadnych operacji LLM, Git, ani OEM bezpośrednio — deleguje je do Orkiestratora. Relacja jest jednokierunkowa:
+The CLI **does not** execute any LLM, Git, or OEM operations directly — it delegates them to the Orchestrator. The relationship is unidirectional:
 ```
-CLI (tworzy OrchestratorInput) → OrchestratorService.run(input, cli_callback)
+CLI (creates OrchestratorInput) → OrchestratorService.run(input, cli_callback)
                                          ↓
-                          Orkiestrator wywołuje cli_callback.*() wstecz
+                          Orchestrator invokes cli_callback.*() backwards
 ```
 
-### 2. Schematy Pydantic — istniejące, bez nowych modeli
-CLI nie definiuje nowych modeli Pydantic. Konsumuje wyłącznie istniejące:
-- `TaskRequest` — wynik parsera, wchodzi do `OrchestratorInput`.
-- `OrchestratorInput` — payload montowany przez CLI i przekazywany do Orkiestratora.
-- `MinimizedContext` — wynik AST Minimizera, trafia do `OrchestratorInput.minimized_contexts`.
-- `FileAction` / `ActionType` — wyświetlane jako plan do zatwierdzenia.
-- `ExecutionTraceLog` / `ExecutionTraceLogStatus` — renderowane jako podsumowanie końcowe.
-- `LLMConfig` / `ExecutionConfig` / `OrchestratorConfig` — tworzone z domyślnymi wartościami (lub nadpisywane z `.env.agent`).
+### 2. Pydantic Schemas — existing, no new models
+The CLI does not define new Pydantic models. It purely consumes existing ones:
+- `TaskRequest` — parser result, goes into `OrchestratorInput`.
+- `OrchestratorInput` — payload assembled by the CLI and passed to the Orchestrator.
+- `MinimizedContext` — AST Minimizer result, goes into `OrchestratorInput.minimized_contexts`.
+- `FileAction` / `ActionType` — displayed as a plan to be approved.
+- `ExecutionTraceLog` / `ExecutionTraceLogStatus` — rendered as a final summary.
+- `LLMConfig` / `ExecutionConfig` / `OrchestratorConfig` — created with default values (or overwritten from `.env.agent`).
 
-### 3. Interakcja z LLM — BRAK
-CLI nie wywołuje `OpenRouterLLMService`. Cała logika LLM jest enkapsulowana w Orkiestratorze i sub-agentach. CLI jedynie:
-- Tworzy instancję `OpenRouterLLMService` z kluczem z `.env.agent`.
-- Wstrzykuje ją do `OrchestratorService` przez Dependency Injection.
+### 3. LLM Interaction — NONE
+The CLI does not invoke `OpenRouterLLMService`. All LLM logic is encapsulated in the Orchestrator and sub-agents. The CLI only:
+- Initializes `OpenRouterLLMService` instances with a key from `.env.agent`.
+- Injects it into `OrchestratorService` via Dependency Injection.
 
-### 4. Bezpieczeństwo i izolacja
-- CLI ładuje `.env.agent` przez `python-dotenv` raz przy starcie.
-- Klucz API (`OPENROUTER_API_KEY`) jest przekazywany do `OpenRouterLLMService` — nigdy nie trafia do stdout, logów, ani promptów.
-- Tryb `--yes` (auto-approve) wyświetla ostrzeżenie o ryzyku i omija interaktywne HITL, ale **nie** omija walidacji bezpieczeństwa (path validation, dirty tree check).
+### 4. Security and Isolation
+- The CLI loads `.env.agent` via `python-dotenv` once at startup.
+- The API key (`OPENROUTER_API_KEY`) is passed to `OpenRouterLLMService` — it never reaches stdout, logs, or prompts.
+- The `--yes` mode (auto-approve) displays a risk warning and bypasses interactive HITL, but **does not** bypass security validation (path validation, dirty tree check).
 
-### 5. Obsługa błędów
-CLI jest ostatnią barierą — łapie wyjątki z Orkiestratora i tłumaczy je na czytelne komunikaty terminala:
-- `GitDirtyWorkingTreeError` → instrukcja `git stash` / `git commit`.
-- `BudgetExhaustedError` → informacja o wyczerpaniu budżetu + wskazanie brancha do ręcznego wglądu.
-- `SecurityError` → ostrzeżenie o próbie path traversal.
-- `ValueError` (parser) → informacja o brakujących sekcjach Markdown.
-- `KeyboardInterrupt` → graceful shutdown z trace log.
+### 5. Error Handling
+The CLI is the final barrier — it catches exceptions from the Orchestrator and translates them into readable terminal messages:
+- `GitDirtyWorkingTreeError` → `git stash` / `git commit` instruction.
+- `BudgetExhaustedError` → budget exhaustion information + branch indication for manual review.
+- `SecurityError` → warning about a path traversal attempt.
+- `ValueError` (parser) → information about missing Markdown sections.
+- `KeyboardInterrupt` → graceful shutdown with trace log.
 
 ### 6. Human-in-the-loop
-Sześć metod `CLICallbackProtocol` mapuje się na trzy punkty HITL z planu Orkiestratora:
-1. **Klaryfikacja** → `ask_clarification(question)` → Rich Panel z pytaniem + `prompt_toolkit` input.
-2. **Zatwierdzenie planu** → `display_plan(plan)` → Rich Table + `ask_approval("Zatwierdzić plan?")`.
-3. **Zatwierdzenie commitu** → `display_diff(diff)` → Rich Syntax (syntax highlighting diff) + `ask_approval("Zacommitować?")`.
-Plus: `display_trace(trace)` i `display_error(message)` dla raportowania.
+The six `CLICallbackProtocol` methods map to three HITL points from the Orchestrator plan:
+1. **Clarification** → `ask_clarification(question)` → Rich Panel with a question + `prompt_toolkit` input.
+2. **Plan Approval** → `display_plan(plan)` → Rich Table + `ask_approval("Approve plan?")`.
+3. **Commit Approval** → `display_diff(diff)` → Rich Syntax (syntax highlighting diff) + `ask_approval("Commit?")`.
+Plus: `display_trace(trace)` and `display_error(message)` for reporting.
 
-Tryb `--yes` zamienia `ask_approval` i `ask_clarification` na auto-odpowiedzi z ostrzeżeniem w logach.
+The `--yes` mode swaps `ask_approval` and `ask_clarification` with auto-responses along with a log warning.
 
 </analysis>
 
 ---
 
-## 1. Przegląd Funkcjonalności
+## 1. Feature Overview
 
-**Warstwa CLI** to deterministyczny interfejs terminalowy systemu „fixy", będący jedynym punktem styku użytkownika z pętlą rozumowania AI. Składa się z dwóch plików:
+The **CLI layer** is a deterministic terminal interface for the "fixy" system, acting as the sole point of user contact with the AI reasoning loop. It consists of two files:
 
-| Plik | Odpowiedzialność |
+| File | Responsibility |
 |---|---|
-| `src/cli.py` | Entry point (`fixy run`), parsowanie argumentów, montaż zależności (DI), uruchomienie async pipeline, obsługa wyjątków top-level. |
-| `src/cli_callback.py` | Implementacja `CLICallbackProtocol` (6 metod Rich UI): renderowanie planu, diff, trace, klaryfikacja, approval. |
+| `src/cli.py` | Entry point (`fixy run`), parsing arguments, dependency injection (DI), running async pipeline, top-level exception handling. |
+| `src/cli_callback.py` | `CLICallbackProtocol` implementation (6 Rich UI methods): plan rendering, diff, trace, clarification, approval. |
 
-### Pozycja w Reasoning Loop:
+### Position in the Reasoning Loop:
 ```
-Użytkownik
+User
     │
     │  fixy run ./issue.md -targets src/main.py
     ▼
 ┌──────────────────────────────────────────────────────┐
-│                    src/cli.py                         │  ← TEN KOMPONENT
+│                    src/cli.py                         │  ← THIS COMPONENT
 │                                                      │
-│  1. Parsowanie argumentów (argparse)                 │
-│  2. Walidacja wejścia (ścieżka .md istnieje?)        │
-│  3. Ładowanie .env.agent (python-dotenv)             │
-│  4. Montaż zależności (DI):                           │
+│  1. Parsing arguments (argparse)                     │
+│  2. Input validation (.md path exists?)              │
+│  3. Loading .env.agent (python-dotenv)               │
+│  4. Dependency Injection (DI):                       │
 │     LLMConfig, ExecutionConfig, OrchestratorConfig   │
 │     OpenRouterLLMService, CodingAgentService,        │
 │     GatekeeperService, OEM, GitManager               │
 │     OrchestratorService                              │
-│  5. Parser Markdown → TaskRequest                    │
+│  5. Markdown Parser → TaskRequest                    │
 │  6. AST Minimizer → MinimizedContext[]               │
-│  7. Montaż OrchestratorInput                         │
+│  7. OrchestratorInput assembly                       │
 │  8. OrchestratorService.run(input, cli_callback)     │
-│  9. Obsługa wyjątków top-level                       │
+│  9. Top-level exception handling                     │
 └──────────────────────────────────────────────────────┘
                         ↑↓
               (CLICallbackProtocol)
@@ -97,46 +97,46 @@ Użytkownik
 ┌──────────────────────────────────────────────────────┐
 │              src/cli_callback.py                      │
 │                                                      │
-│  RichCLICallback (implementacja Protokołu):           │
-│  • display_plan()     → Rich Table z FileActions     │
-│  • ask_approval()     → prompt Y/N z ostrzeżeniem    │
+│  RichCLICallback (Protocol Implementation):           │
+│  • display_plan()     → Rich Table with FileActions  │
+│  • ask_approval()     → Y/N prompt with warning      │
 │  • ask_clarification()→ Rich Panel + input           │
 │  • display_diff()     → Rich Syntax (git diff)       │
 │  • display_trace()    → Rich Table + Panel           │
-│  • display_error()    → Rich Panel (czerwony)        │
+│  • display_error()    → Rich Panel (red)             │
 └──────────────────────────────────────────────────────┘
 ```
 
-### Kluczowe cechy projektowe:
-- **Brak logiki LLM** — CLI to czysta warstwa I/O; nie wywołuje API, nie interpretuje odpowiedzi modeli.
-- **Separacja przez Protocol** — `CLICallbackProtocol` oddziela Orkiestratora od terminala; testy Orkiestratora używają mock'owego callbacku.
-- **Async-first** — pipeline jest w pełni asynchroniczny (`asyncio.run`); blocking input (`input()`) opakowywany przez `asyncio.to_thread`.
-- **Tryb `--yes`** — auto-approve dla HITL z ostrzeżeniem, bez omijania walidacji bezpieczeństwa.
-- **Rich UI** — tabele, syntax highlighting, panele, spinnery, kolorowe statusy.
+### Key Design Features:
+- **No LLM logic** — The CLI is a pure I/O layer; it doesn't invoke APIs, nor interpret model responses.
+- **Protocol Separation** — `CLICallbackProtocol` acts as a wedge between the Orchestrator and the terminal; Orchestrator tests use a mocked callback.
+- **Async-first** — The pipeline is fully asynchronous (`asyncio.run`); blocking input (`input()`) is wrapped by `asyncio.to_thread`.
+- **`--yes` Mode** — HITL auto-approve with a warning, without bypassing security validation.
+- **Rich UI** — tables, syntax highlighting, panels, spinners, color-coded statuses.
 
 ---
 
-## 2. Definicje Schematów (Modele Pydantic)
+## 2. Schema Definitions (Pydantic Models)
 
-CLI **nie definiuje nowych modeli Pydantic**. Konsumuje wyłącznie istniejące struktury:
+The CLI **does not define new Pydantic models**. It exclusively consumes existing structures:
 
-### 2.1 Modele używane bezpośrednio przez CLI
+### 2.1 Models Used Directly by the CLI
 
-| Model | Miejsce użycia w CLI |
+| Model | Usage context in CLI |
 |---|---|
-| `TaskRequest` | Wynik parsera Markdown — wchodzi do `OrchestratorInput.task`. |
-| `OrchestratorInput` | Montowany przez `cli.py`: `task` + `minimized_contexts` + `target_files` + `project_root`. |
-| `MinimizedContext` | Wynik AST Minimizera — trafia do `OrchestratorInput.minimized_contexts`. |
-| `FileAction` / `ActionType` | Renderowane w `display_plan()` jako Rich Table (kolumny: Typ, Ścieżka, Opis). |
-| `ExecutionTraceLog` | Renderowany w `display_trace()` — status, retries, eventy. |
-| `ExecutionTraceLogStatus` | Kolorowanie statusu w trace (SUCCESS=zielony, FAIL_SAFE=czerwony, etc.). |
-| `LLMConfig` | Tworzony z domyślnymi wartościami w DI; `task_budget_retries` wyświetlany w potwierdzeniu. |
-| `ExecutionConfig` | Tworzony z domyślnymi wartościami w DI; `env_file_path` używany do ładowania `.env.agent`. |
-| `OrchestratorConfig` | Tworzony z domyślnymi wartościami w DI. |
+| `TaskRequest` | Markdown parser result — enters into `OrchestratorInput.task`. |
+| `OrchestratorInput` | Assembled by `cli.py`: `task` + `minimized_contexts` + `target_files` + `project_root`. |
+| `MinimizedContext` | AST Minimizer result — lands in `OrchestratorInput.minimized_contexts`. |
+| `FileAction` / `ActionType` | Rendered in `display_plan()` as a Rich Table (columns: Type, File Path, Description). |
+| `ExecutionTraceLog` | Rendered in `display_trace()` — status, retries, events. |
+| `ExecutionTraceLogStatus` | Trace status coloring (SUCCESS=green, FAIL_SAFE=red, etc.). |
+| `LLMConfig` | Instantiated via DI defaults; `task_budget_retries` displayed during confirmation. |
+| `ExecutionConfig` | Instantiated via DI defaults; `env_file_path` used to load `.env.agent`. |
+| `OrchestratorConfig` | Instantiated via DI with default values. |
 
-### 2.2 Interfejs `CLICallbackProtocol` (zdefiniowany w orchestrator-plan)
+### 2.2 `CLICallbackProtocol` Interface (defined in the orchestrator plan)
 
-Plik: `src/agents/cli_protocol.py` (zdefiniowany w planie Orkiestratora, Krok 3)
+File: `src/agents/cli_protocol.py` (defined in the Orchestrator plan, Step 3)
 
 ```python
 from typing import Protocol, List
@@ -150,13 +150,13 @@ class CLICallbackProtocol(Protocol):
     async def display_error(self, message: str) -> None: ...
 ```
 
-CLI implementuje ten interfejs w `src/cli_callback.py` jako klasę `RichCLICallback`.
+The CLI implements this interface in `src/cli_callback.py` as the `RichCLICallback` class.
 
 ---
 
-## 3. Logika Agenta i Przepływ Danych
+## 3. Agent Logic and Data Flow
 
-### 3.1 Punkt wejścia: `src/cli.py`
+### 3.1 Entry Point: `src/cli.py`
 
 ```python
 import argparse
@@ -184,7 +184,7 @@ from src.exceptions import (
 
 
 def build_argument_parser() -> argparse.ArgumentParser:
-    """Buduje parser argumentów CLI."""
+    """Builds the CLI argument parser."""
     parser = argparse.ArgumentParser(
         prog="fixy",
         description="AI-powered bug fixer with human-in-the-loop.",
@@ -193,25 +193,25 @@ def build_argument_parser() -> argparse.ArgumentParser:
 
     run_parser = subparsers.add_parser(
         "run",
-        help="Uruchom fixy z plikiem zgłoszenia Markdown.",
+        help="Run fixy with a Markdown task submission file.",
     )
     run_parser.add_argument(
         "task_file",
         type=str,
-        help="Ścieżka do pliku .md ze zgłoszeniem zadania.",
+        help="Path to the .md task submission file.",
     )
     run_parser.add_argument(
         "-targets",
         nargs="+",
         default=[],
         metavar="FILE",
-        help="Lista plików docelowych do analizy kontekstowej (opcjonalne).",
+        help="List of target files for context analysis (optional).",
     )
     run_parser.add_argument(
         "--yes",
         action="store_true",
         default=False,
-        help="Auto-approve wszystkich HITL (z ostrzeżeniem o ryzyku).",
+        help="Auto-approve all HITL operations (with a risk warning).",
     )
 
     return parser
@@ -219,38 +219,38 @@ def build_argument_parser() -> argparse.ArgumentParser:
 
 async def async_main(args: argparse.Namespace) -> int:
     """
-    Główna funkcja asynchroniczna CLI.
-    Montuje zależności (DI), parsuje wejście, uruchamia Orkiestratora.
-    Zwraca exit code (0 = sukces, 1 = błąd).
+    Main asynchronous CLI function.
+    Assembles dependencies (DI), parses input, runs the Orchestrator.
+    Returns exit code (0 = success, 1 = error).
     """
     console = rich.console.Console(stderr=True)
 
-    # --- 1. Walidacja wejścia ---
+    # --- 1. Input Validation ---
     task_file = Path(args.task_file)
     if not task_file.exists() or not task_file.is_file():
-        console.print(f"[red]Błąd:[/] Plik '{args.task_file}' nie istnieje.")
+        console.print(f"[red]Error:[/] File '{args.task_file}' does not exist.")
         return 1
 
     project_root = str(Path.cwd().resolve())
 
-    # --- 2. Ładowanie .env.agent ---
+    # --- 2. Loading .env.agent ---
     env_path = Path(project_root) / ".env.agent"
     if not env_path.exists():
         console.print(
-            f"[red]Błąd:[/] Plik '{env_path}' nie istnieje. "
-            "Utwórz go z kluczem OPENROUTER_API_KEY."
+            f"[red]Error:[/] File '{env_path}' does not exist. "
+            "Create it with the OPENROUTER_API_KEY key."
         )
         return 1
     load_dotenv(dotenv_path=str(env_path), override=False)
 
-    # --- 3. Parsowanie Markdown → TaskRequest ---
+    # --- 3. Markdown Parsing → TaskRequest ---
     try:
         task_request = parse_task_markdown(str(task_file))
     except ValueError as e:
-        console.print(f"[red]Błąd parsowania pliku Markdown:[/] {e}")
+        console.print(f"[red]Markdown parsing error:[/] {e}")
         return 1
 
-    # --- 4. AST Minimalizacja kontekstu ---
+    # --- 4. AST Context Minimization ---
     minimized_contexts = []
     for target in args.targets:
         target_path = Path(target)
@@ -260,11 +260,11 @@ async def async_main(args: argparse.Namespace) -> int:
                 minimized_contexts.append(ctx)
             except Exception as e:
                 console.print(
-                    f"[yellow]Ostrzeżenie:[/] Minimalizacja '{target}' "
-                    f"nie powiodła się: {e}. Pomijam."
+                    f"[yellow]Warning:[/] Minimization for '{target}' "
+                    f"failed: {e}. Skipping."
                 )
 
-    # --- 5. Montaż OrchestratorInput ---
+    # --- 5. Assembly of OrchestratorInput ---
     import uuid
     orchestrator_input = OrchestratorInput(
         task=task_request,
@@ -302,10 +302,10 @@ async def async_main(args: argparse.Namespace) -> int:
         auto_approve=args.yes,
     )
 
-    # --- 8. Uruchomienie Orkiestratora ---
+    # --- 8. Orchestrator Invocation ---
     trace = await orchestrator.run(orchestrator_input, cli_callback)
 
-    # --- 9. Finalne podsumowanie ---
+    # --- 9. Final Summary ---
     await cli_callback.display_trace(trace)
 
     if trace.final_status.value == "SUCCESS":
@@ -314,7 +314,7 @@ async def async_main(args: argparse.Namespace) -> int:
 
 
 def main() -> None:
-    """Entry point CLI — synchroniczny wrapper nad async_main."""
+    """CLI entry point — synchronous wrapper over async_main."""
     parser = build_argument_parser()
     args = parser.parse_args()
 
@@ -323,17 +323,17 @@ def main() -> None:
             exit_code = asyncio.run(async_main(args))
         except KeyboardInterrupt:
             rich.console.Console(stderr=True).print(
-                "\n[yellow]Przerwano przez użytkownika (Ctrl+C).[/]"
+                "\n[yellow]Interrupted by user (Ctrl+C).[/]"
             )
             exit_code = 130
         except FixyError as e:
             rich.console.Console(stderr=True).print(
-                f"[red]Błąd fixy:[/] {e}"
+                f"[red]Fixy error:[/] {e}"
             )
             exit_code = 1
         except Exception as e:
             rich.console.Console(stderr=True).print(
-                f"[red]Nieoczekiwany błąd:[/] {type(e).__name__}: {e}"
+                f"[red]Unexpected error:[/] {type(e).__name__}: {e}"
             )
             exit_code = 1
 
@@ -344,98 +344,98 @@ if __name__ == "__main__":
     main()
 ```
 
-### 3.2 Sekwencja uruchomienia (linia czasu)
+### 3.2 Launch Sequence (Timeline)
 
 ```
 fixy run ./issue.md -targets src/api.py
 │
-├── [1] argparse: walidacja argumentów
+├── [1] argparse: arguments validation
 │
-├── [2] Sprawdzenie istnienia pliku .md
+├── [2] .md file existence check
 │
 ├── [3] load_dotenv(".env.agent")
-│       └── os.environ["OPENROUTER_API_KEY"] dostępny
+│       └── os.environ["OPENROUTER_API_KEY"] available
 │
 ├── [4] parse_task_markdown("./issue.md") → TaskRequest
-│       └── ValueError → wyświetl błąd i exit(1)
+│       └── ValueError → display error and exit(1)
 │
 ├── [5] minimize_context("src/api.py") → MinimizedContext
 │
-├── [6] Montaż OrchestratorInput(task, contexts, targets, cwd)
+├── [6] Assembly of OrchestratorInput(task, contexts, targets, cwd)
 │
-├── [7] DI: tworzenie serwisów
+├── [7] DI: service creation
 │       └── OpenRouterLLMService → CodingAgentService, GatekeeperService
 │       └── OEM, GitManager
-│       └── OrchestratorService(wszystkie serwisy)
+│       └── OrchestratorService(all services)
 │
 ├── [8] RichCLICallback(console, auto_approve=args.yes)
 │
 ├── [9] await orchestrator.run(input, cli_callback)
 │       │
-│       ├── Orkiestrator → cli_callback.display_plan(plan)
-│       │                → cli_callback.ask_approval("Zatwierdzić plan?")
-│       ├── Orkiestrator → cli_callback.ask_clarification("Pytanie?")
-│       ├── Orkiestrator → cli_callback.display_diff(diff)
-│       │                → cli_callback.ask_approval("Zacommitować?")
-│       ├── Orkiestrator → cli_callback.display_error("Błąd: ...")
-│       └── Zwraca ExecutionTraceLog
+│       ├── Orchestrator → cli_callback.display_plan(plan)
+│       │                → cli_callback.ask_approval("Approve plan?")
+│       ├── Orchestrator → cli_callback.ask_clarification("Question?")
+│       ├── Orchestrator → cli_callback.display_diff(diff)
+│       │                → cli_callback.ask_approval("Commit?")
+│       ├── Orchestrator → cli_callback.display_error("Error: ...")
+│       └── Returns ExecutionTraceLog
 │
-├── [10] cli_callback.display_trace(trace) → podsumowanie końcowe
+├── [10] cli_callback.display_trace(trace) → final summary
 │
 └── [11] sys.exit(0 | 1)
 ```
 
-### 3.3 Przepływ asynchroniczny
+### 3.3 Asynchronous Flow
 
-`async_main` to funkcja `async def` uruchomiona przez `asyncio.run()`. Blocking I/O (input od użytkownika) jest opakowywane przez `asyncio.to_thread(input, prompt)` wewnątrz `RichCLICallback`, żeby nie blokować event loop:
+`async_main` is an `async def` function launched by `asyncio.run()`. Blocking I/O (user input) is wrapped by `asyncio.to_thread(input, prompt)` within `RichCLICallback` to avoid blocking the event loop:
 
 ```python
-# Wewnątrz RichCLICallback:
+# Inside RichCLICallback:
 async def _get_user_input(self, prompt: str) -> str:
-    """Blocking input() opakowywany w asyncio.to_thread."""
+    """Blocking input() wrapped in asyncio.to_thread."""
     return await asyncio.to_thread(input, prompt)
 ```
 
 ---
 
-## 4. Zarządzanie Promptami i Kontekstem
+## 4. Prompt and Context Management
 
-### 4.1 Brak promptów LLM — CLI jest bezpromptowe
+### 4.1 Lack of LLM Prompts — CLI is Promptless
 
-CLI nie buduje żadnych `system_message` ani `user_message` do modeli LLM. Za to odpowiadają:
+The CLI does not build any `system_message` or `user_message` for LLM models. The following files are responsible for this:
 - `orchestrator_prompts.py` → `build_orchestrator_system_message()`, `build_planning_user_message()`.
 - `coder_prompts.py` → `CODER_SYSTEM_PROMPT`.
 - `gatekeeper_prompts.py` → `GATEKEEPER_SYSTEM_PROMPT`.
 
-### 4.2 Kontekst CLI — komunikaty terminala
+### 4.2 CLI Context — Terminal Messages
 
-CLI definiuje statyczne stałe komunikatów dla warstwy prezentacyjnej:
+The CLI defines static message constants for the presentation layer:
 
 ```python
-# src/cli_callback.py — stałe komunikatów (deterministyczne, brak LLM)
+# src/cli_callback.py — message constants (deterministic, no LLM)
 
 BANNER = "[bold blue]🔧 fixy[/bold blue] — AI Bug Fixer"
 
-PLAN_HEADER = "[bold]📋 Plan wykonania[/bold] (FileActions do zatwierdzenia):"
+PLAN_HEADER = "[bold]📋 Execution Plan[/bold] (FileActions to approve):"
 
 APPROVAL_PROMPT_PLAN = (
-    "[yellow]Czy zatwierdzić powyższy plan?[/yellow] "
+    "[yellow]Approve the above plan?[/yellow] "
     "[dim](Y/n, Enter = Yes)[/dim]: "
 )
 
 APPROVAL_PROMPT_COMMIT = (
-    "[yellow]Czy zacommitować zmiany na branchu?[/yellow] "
+    "[yellow]Commit changes to the branch?[/yellow] "
     "[dim](Y/n, Enter = Yes)[/dim]: "
 )
 
-CLARIFICATION_HEADER = "[bold yellow]❓ Orkiestrator wymaga doprecyzowania:[/bold yellow]"
+CLARIFICATION_HEADER = "[bold yellow]❓ The Orchestrator requires clarification:[/bold yellow]"
 
-DIFF_HEADER = "[bold]📝 Diff zmian (do zatwierdzenia):[/bold]"
+DIFF_HEADER = "[bold]📝 Changes Diff (to approve):[/bold]"
 
 AUTO_APPROVE_WARNING = (
-    "[bold red]⚠  TRYB AUTO-APPROVE (--yes) AKTYWNY[/bold red]\n"
-    "[red]Wszystkie zatwierdzenia HITL zostaną automatycznie zaakceptowane.\n"
-    "NIE zalecane dla produkcyjnych repozytoriów.[/red]"
+    "[bold red]⚠  AUTO-APPROVE MODE (--yes) ACTIVE[/bold red]\n"
+    "[red]All HITL approvals will be automatically accepted.\n"
+    "NOT recommended for production repositories.[/red]"
 )
 
 STATUS_COLORS = {
@@ -451,140 +451,140 @@ STATUS_COLORS = {
 
 ---
 
-## 5. Względy Bezpieczeństwa i Izolacji
+## 5. Security and Isolation Considerations
 
-### 5.1 Izolacja kluczy API w CLI
+### 5.1 API Key Isolation in the CLI
 
 ```
 ┌───────────────────────────────────────────────────────────────┐
 │  cli.py                                                       │
-│  ├── load_dotenv(".env.agent")                               │
-│  │    └── OPENROUTER_API_KEY → os.environ (tylko w procesie) │
-│  ├── OpenRouterLLMService(api_key=os.environ[...])           │
-│  │    └── Klucz żyje WYŁĄCZNIE w instancji serwisu LLM      │
+│  ├── load_dotenv(".env.agent")                                │
+│  │    └── OPENROUTER_API_KEY → os.environ (process only)      │
+│  ├── OpenRouterLLMService(api_key=os.environ[...])            │
+│  │    └── Key lives EXCLUSIVELY in the LLM service instance   │
 │  └── RichCLICallback                                          │
-│       └── ZERO dostępu do kluczy, logów API, promptów        │
+│       └── ZERO access to keys, API logs, prompts              │
 │                                                               │
-│  Gwarancje:                                                   │
-│  • Klucz API NIGDY nie trafia do stdout/stderr               │
-│  • display_trace() renderuje EventsLog bez ujawniania kluczy │
-│  • --yes NIE omija walidacji bezpieczeństwa                  │
+│  Guarantees:                                                  │
+│  • API Key NEVER prints to stdout/stderr                      │
+│  • display_trace() renders EventsLog without exposing keys    │
+│  • --yes DOES NOT bypass security validation                  │
 └───────────────────────────────────────────────────────────────┘
 ```
 
-### 5.2 Tryb `--yes` — ograniczenia bezpieczeństwa
+### 5.2 `--yes` Mode — Security Adjustments
 
-| Co `--yes` robi | Co `--yes` NIE robi |
+| What `--yes` does | What `--yes` DOES NOT do |
 |---|---|
-| Auto-approve planu (HITL punkt 2) | NIE omija Dirty Working Tree Guard |
-| Auto-approve commitu (HITL punkt 3) | NIE omija walidacji ścieżek (SecurityError) |
-| Auto-odpowiedź na klaryfikację (pusta odpowiedź = „brak dodatkowych informacji") | NIE omija walidacji pliku Markdown (ValueError) |
-| Wyświetla ostrzeżenie `AUTO_APPROVE_WARNING` | NIE omija budżetu Fail-Safe |
+| Auto-approve plan (HITL point 2) | DOES NOT bypass Dirty Working Tree Guard |
+| Auto-approve commit (HITL point 3) | DOES NOT bypass path validation (SecurityError) |
+| Auto-reply to clarification (empty string = "no extra info") | DOES NOT bypass Markdown file validation (ValueError) |
+| Displays `AUTO_APPROVE_WARNING` | DOES NOT bypass Fail-Safe budget |
 
-### 5.3 Walidacja ścieżki pliku wejściowego
+### 5.3 Input File Path Validation
 
 ```python
 def validate_task_file_path(task_file: str, project_root: str) -> Path:
     """
-    Sprawdza, że plik .md istnieje i leży w obrębie katalogu projektu.
-    Chroni przed path traversal na samym wejściu CLI.
+    Verifies that the .md file exists and resides within the project directory.
+    Protects against path traversal right at the CLI input stage.
     """
     resolved = Path(task_file).resolve()
     project_resolved = Path(project_root).resolve()
 
     if not str(resolved).startswith(str(project_resolved)):
         raise SecurityError(
-            f"Ścieżka pliku '{task_file}' wskazuje poza katalog projektu."
+            f"File path '{task_file}' points outside the project directory."
         )
 
     if not resolved.exists() or not resolved.is_file():
-        raise ValueError(f"Plik '{task_file}' nie istnieje lub nie jest plikiem.")
+        raise ValueError(f"File '{task_file}' does not exist or is not a file.")
 
     return resolved
 ```
 
 ---
 
-## 6. Obsługa Błędów i Fail-Safe
+## 6. Error Handling and Fail-Safe
 
-### 6.1 Hierarchia błędów na poziomie CLI
+### 6.1 CLI-Level Error Hierarchy
 
 ```
 cli.py main()
 │
-├── [ARGPARSE] Brak wymaganego argumentu
-│       → argparse: automatyczny komunikat błędu + exit(2)
+├── [ARGPARSE] Missing required argument
+│       → argparse: automatic error message + exit(2)
 │
-├── [WALIDACJA] Plik .md nie istnieje
-│       → "Błąd: Plik 'X' nie istnieje." + exit(1)
+├── [VALIDATION] The .md file does not exist
+│       → "Error: File 'X' does not exist." + exit(1)
 │
-├── [WALIDACJA] Brak .env.agent
-│       → "Błąd: Plik '.env.agent' nie istnieje. Utwórz go z kluczem..." + exit(1)
+├── [VALIDATION] Missing .env.agent
+│       → "Error: File '.env.agent' does not exist. Create it with a key..." + exit(1)
 │
-├── [PARSER] ValueError (brak wymaganych sekcji Markdown)
-│       → "Błąd parsowania: Brak wymaganej sekcji: Definicja problemu" + exit(1)
+├── [PARSER] ValueError (missing markdown sections)
+│       → "Parsing error: Missing required section: Problem Definition" + exit(1)
 │
-├── [AST] Błąd minimalizacji kontekstu
-│       → "Ostrzeżenie: Minimalizacja 'X' nie powiodła się. Pomijam." (kontynuacja)
+├── [AST] Context minimization error
+│       → "Warning: Minimization of 'X' failed. Skipping." (continuation)
 │
-├── [ORKIESTRATOR] GitDirtyWorkingTreeError
-│       → Panel z instrukcją "git stash" / "git commit" + exit(1)
+├── [ORCHESTRATOR] GitDirtyWorkingTreeError
+│       → Panel with instruction "git stash" / "git commit" + exit(1)
 │
-├── [ORKIESTRATOR] SecurityError
-│       → Panel z ostrzeżeniem o path traversal + exit(1)
+├── [ORCHESTRATOR] SecurityError
+│       → Panel with path traversal warning + exit(1)
 │
-├── [ORKIESTRATOR] BudgetExhaustedError
-│       → Panel z informacją o wyczerpaniu budżetu + nazwa brancha + exit(1)
+├── [ORCHESTRATOR] BudgetExhaustedError
+│       → Panel with budget exhaustion info + branch name + exit(1)
 │
-├── [ORKIESTRATOR] ValueError (brak klucza API)
-│       → "Błąd: OPENROUTER_API_KEY nie ustawiony w .env.agent" + exit(1)
+├── [ORCHESTRATOR] ValueError (missing API key)
+│       → "Error: OPENROUTER_API_KEY not set in .env.agent" + exit(1)
 │
 ├── [USER] KeyboardInterrupt (Ctrl+C)
-│       → "Przerwano przez użytkownika" + exit(130)
+│       → "Interrupted by user" + exit(130)
 │
-└── [NIEOCZEKIWANY] Exception
-        → "Nieoczekiwany błąd: <typ>: <opis>" + exit(1)
+└── [UNEXPECTED] Exception
+        → "Unexpected error: <type>: <desc>" + exit(1)
 ```
 
-### 6.2 Mapowanie wyjątków na komunikaty Rich
+### 6.2 Mapping Exceptions to Rich Messages
 
 ```python
 ERROR_HANDLERS: dict[type[Exception], Callable[[Exception], Panel]] = {
     GitDirtyWorkingTreeError: lambda e: Panel(
         f"[red]{e}[/red]\n\n"
-        "[yellow]Rozwiązanie:[/yellow] Wykonaj jedno z poniższych:\n"
-        "  • [bold]git stash[/bold] — schowa zmiany tymczasowo\n"
-        "  • [bold]git commit -am 'wip'[/bold] — zacommituj bieżące zmiany",
+        "[yellow]Solution:[/yellow] Execute one of the following:\n"
+        "  • [bold]git stash[/bold] — temporarily stash changes\n"
+        "  • [bold]git commit -am 'wip'[/bold] — commit current changes",
         title="[bold red]❌ Dirty Working Tree[/bold red]",
         border_style="red",
     ),
     BudgetExhaustedError: lambda e: Panel(
         f"[red]{e}[/red]\n\n"
-        "[yellow]Branch z ostatnią próbą został zachowany do ręcznego wglądu.[/yellow]",
-        title="[bold red]❌ Budżet wyczerpany (Fail-Safe)[/bold red]",
+        "[yellow]The branch with the last attempt has been preserved for manual review.[/yellow]",
+        title="[bold red]❌ Budget exhausted (Fail-Safe)[/bold red]",
         border_style="red",
     ),
     SecurityError: lambda e: Panel(
         f"[red]{e}[/red]",
-        title="[bold red]🛡️ Naruszenie bezpieczeństwa[/bold red]",
+        title="[bold red]🛡️ Security violation[/bold red]",
         border_style="red",
     ),
 }
 ```
 
-### 6.3 Obsługa błędów w `RichCLICallback`
+### 6.3 Error Handling in `RichCLICallback`
 
-Metody callbacku **nie łapią wyjątków** — propagują je do Orkiestratora, który sam zarządza pętlą. Jedyny wyjątek: `ask_approval` i `ask_clarification` mogą rzucać `KeyboardInterrupt`, który jest łapany w `cli.py::main()`.
+Callback methods **do not catch exceptions** — they propagate them to the Orchestrator, which manages the loop itself. The only exception: `ask_approval` and `ask_clarification` may throw `KeyboardInterrupt`, which is caught in `cli.py::main()`.
 
 ---
 
-## 7. Etapy Wdrożenia
+## 7. Implementation Steps
 
-### Krok 1: Instalacja zależności (`pyproject.toml`)
+### Step 1: Installing Dependencies (`pyproject.toml`)
 
-**Plik**: `pyproject.toml`
+**File**: `pyproject.toml`
 
-Dodanie biblioteki `rich` do zależności projektu:
+Adding the `rich` library to project dependencies:
 
 ```toml
 dependencies = [
@@ -594,19 +594,19 @@ dependencies = [
 ]
 ```
 
-> **Uwaga**: `prompt_toolkit` nie jest wymagany — `asyncio.to_thread(input, ...)` jest wystarczający dla MVP. `prompt_toolkit` może zostać dodany post-MVP jeśli potrzebna będzie historia input, auto-complete, etc.
+> **Note**: `prompt_toolkit` is not required — `asyncio.to_thread(input, ...)` is sufficient for the MVP. `prompt_toolkit` can be added post-MVP if input history, auto-complete, etc. are needed.
 
-**Sprawdzenie**:
-- `uv add rich` instaluje się bez konfliktów.
-- `from rich.console import Console` działa w Python 3.14+.
+**Check**:
+- `uv add rich` installs without conflicts.
+- `from rich.console import Console` works in Python 3.14+.
 
 ---
 
-### Krok 2: Implementacja `CLICallbackProtocol` (Protocol — `src/agents/cli_protocol.py`)
+### Step 2: Implementing `CLICallbackProtocol` (Protocol — `src/agents/cli_protocol.py`)
 
-**Plik**: `src/agents/cli_protocol.py`
+**File**: `src/agents/cli_protocol.py`
 
-> Ten plik jest zdefiniowany w planie Orkiestratora (§Krok 3). Implementacja CLI go **nie modyfikuje**, jedynie importuje.
+> This file is defined in the Orchestrator plan (§Step 3). The CLI implementation **does not modify it**, it merely imports it.
 
 ```python
 from typing import Protocol, List
@@ -615,9 +615,9 @@ from src.models import FileAction, ExecutionTraceLog
 
 class CLICallbackProtocol(Protocol):
     """
-    Interfejs (structural typing) do komunikacji Orkiestratora z CLI.
-    Implementowany przez RichCLICallback.
-    Może być zamockowany w testach Orkiestratora.
+    Interface (structural typing) for Orchestrator to CLI communication.
+    Implemented by RichCLICallback.
+    Can be mocked in Orchestrator tests.
     """
     async def display_plan(self, plan: List[FileAction]) -> None: ...
     async def ask_approval(self, prompt: str) -> bool: ...
@@ -627,17 +627,17 @@ class CLICallbackProtocol(Protocol):
     async def display_error(self, message: str) -> None: ...
 ```
 
-**Sprawdzenie**:
-- Interfejs ma dokładnie 6 metod asynchronicznych.
-- `mypy` potwierdza, że `RichCLICallback` jest strukturalnie zgodny z `CLICallbackProtocol`.
+**Check**:
+- The interface has exactly 6 asynchronous methods.
+- `mypy` confirms that `RichCLICallback` is structurally compatible with `CLICallbackProtocol`.
 
 ---
 
-### Krok 3: Implementacja `RichCLICallback` (`src/cli_callback.py`)
+### Step 3: Implementing `RichCLICallback` (`src/cli_callback.py`)
 
-**Plik**: `src/cli_callback.py`
+**File**: `src/cli_callback.py`
 
-Główna klasa implementująca callback z Rich UI:
+The main class implementing the callback with Rich UI:
 
 ```python
 import asyncio
@@ -664,16 +664,16 @@ STATUS_COLORS = {
 }
 
 AUTO_APPROVE_WARNING = (
-    "[bold red]⚠  TRYB AUTO-APPROVE (--yes) AKTYWNY[/bold red]\n"
-    "[red]Wszystkie zatwierdzenia HITL zostaną automatycznie zaakceptowane.\n"
-    "NIE zalecane dla produkcyjnych repozytoriów.[/red]"
+    "[bold red]⚠  AUTO-APPROVE MODE (--yes) ACTIVE[/bold red]\n"
+    "[red]All HITL approvals will be automatically accepted.\n"
+    "NOT recommended for production repositories.[/red]"
 )
 
 
 class RichCLICallback:
     """
-    Implementacja CLICallbackProtocol z biblioteką Rich.
-    Renderuje plan, diff, trace, klaryfikację i approval w terminalu.
+    CLICallbackProtocol implementation using the Rich library.
+    Renders plan, diff, trace, clarification, and approval in the terminal.
     """
 
     def __init__(self, console: Console, auto_approve: bool = False) -> None:
@@ -684,15 +684,15 @@ class RichCLICallback:
             self._console.print(Panel(AUTO_APPROVE_WARNING, border_style="red"))
 
     async def display_plan(self, plan: List[FileAction]) -> None:
-        """Renderuje plan wykonania jako Rich Table z FileActions."""
+        """Renders the execution plan as a Rich Table with FileActions."""
         self._console.print()
-        self._console.print("[bold]📋 Plan wykonania[/bold]")
+        self._console.print("[bold]📋 Execution Plan[/bold]")
 
         table = Table(show_header=True, header_style="bold cyan")
         table.add_column("#", style="dim", width=4)
-        table.add_column("Typ", style="bold", width=8)
-        table.add_column("Ścieżka pliku", style="green")
-        table.add_column("Opis zmian", style="white")
+        table.add_column("Type", style="bold", width=8)
+        table.add_column("File Path", style="green")
+        table.add_column("Change Description", style="white")
 
         action_styles = {
             "MODIFY": "[yellow]MODIFY[/yellow]",
@@ -716,8 +716,8 @@ class RichCLICallback:
 
     async def ask_approval(self, prompt: str) -> bool:
         """
-        Wyświetla prompt zatwierdzenia i oczekuje Y/N.
-        W trybie --yes automatycznie zwraca True z ostrzeżeniem.
+        Displays approval prompt and waits for Y/N.
+        In --yes mode automatically returns True with a warning.
         """
         if self._auto_approve:
             self._console.print(
@@ -732,33 +732,33 @@ class RichCLICallback:
 
     async def ask_clarification(self, question: str) -> str:
         """
-        Wyświetla pytanie klaryfikacyjne i oczekuje odpowiedzi.
-        W trybie --yes zwraca pusty string (brak dodatkowych informacji).
+        Displays clarification question and awaits response.
+        In --yes mode returns an empty string (no additional information).
         """
         self._console.print()
         self._console.print(
             Panel(
                 question,
-                title="[bold yellow]❓ Wymagane doprecyzowanie[/bold yellow]",
+                title="[bold yellow]❓ Clarification Required[/bold yellow]",
                 border_style="yellow",
             )
         )
 
         if self._auto_approve:
             self._console.print(
-                "[dim]→ AUTO-SKIP (--yes): brak dodatkowych informacji.[/dim]"
+                "[dim]→ AUTO-SKIP (--yes): no additional information.[/dim]"
             )
             return ""
 
         response = await asyncio.to_thread(
-            input, "Twoja odpowiedź: "
+            input, "Your response: "
         )
         return response.strip()
 
     async def display_diff(self, diff: str) -> None:
-        """Renderuje diff zmian z syntax highlighting."""
+        """Renders change diff with syntax highlighting."""
         self._console.print()
-        self._console.print("[bold]📝 Diff zmian:[/bold]")
+        self._console.print("[bold]📝 Changes Diff:[/bold]")
 
         syntax = Syntax(
             diff,
@@ -771,7 +771,7 @@ class RichCLICallback:
         self._console.print()
 
     async def display_trace(self, trace: ExecutionTraceLog) -> None:
-        """Renderuje podsumowanie ExecutionTraceLog jako Rich Panels + Table."""
+        """Renders the ExecutionTraceLog summary as Rich Panels + Table."""
         self._console.print()
 
         # --- Status panel ---
@@ -779,24 +779,24 @@ class RichCLICallback:
         self._console.print(
             Panel(
                 f"[{status_color}]{trace.final_status.value}[/{status_color}]",
-                title="[bold]📊 Status końcowy[/bold]",
+                title="[bold]📊 Final Status[/bold]",
                 border_style=status_color.split()[-1],  # extract color name
             )
         )
 
-        # --- Statystyki ---
+        # --- Statistics ---
         stats_table = Table(show_header=False, box=None)
-        stats_table.add_column("Klucz", style="dim")
-        stats_table.add_column("Wartość", style="bold")
-        stats_table.add_row("Retries użyte (globalnie)", str(trace.retries_used))
+        stats_table.add_column("Key", style="dim")
+        stats_table.add_column("Value", style="bold")
+        stats_table.add_row("Retries used (global)", str(trace.retries_used))
         stats_table.add_row(
-            "Retries per plik",
+            "Retries per file",
             ", ".join(
                 f"{k}: {v}" for k, v in trace.retries_per_file.items()
             ) or "—",
         )
         stats_table.add_row(
-            "Plan (plików)",
+            "Plan (files)",
             str(len(trace.plan)) if trace.plan else "—",
         )
         self._console.print(stats_table)
@@ -806,7 +806,7 @@ class RichCLICallback:
             self._console.print()
             self._console.print("[bold]📜 Execution Trace Log:[/bold]")
             for event in trace.trace_events_log:
-                # Kolorowanie per prefix
+                # Coloring per prefix
                 if event.startswith("[FAIL-SAFE]"):
                     self._console.print(f"  [red]{event}[/red]")
                 elif event.startswith("[GATEKEEPER] REJECTED"):
@@ -825,45 +825,45 @@ class RichCLICallback:
         self._console.print()
 
     async def display_error(self, message: str) -> None:
-        """Renderuje błąd w czerwonym panelu Rich."""
+        """Renders an error in a red Rich panel."""
         self._console.print(
             Panel(
                 f"[red]{message}[/red]",
-                title="[bold red]❌ Błąd[/bold red]",
+                title="[bold red]❌ Error[/bold red]",
                 border_style="red",
             )
         )
 ```
 
-**Sprawdzenie**:
-- `mypy` potwierdza structural typing z `CLICallbackProtocol`.
-- Każda metoda jest `async` (wymagane przez Protocol).
-- `ask_approval` i `ask_clarification` używają `asyncio.to_thread(input, ...)` — nie blokują event loop.
-- Tryb `--yes` poprawnie auto-zatwierdza.
+**Check**:
+- `mypy` confirms structural typing with `CLICallbackProtocol`.
+- Each method is `async` (required by Protocol).
+- `ask_approval` and `ask_clarification` use `asyncio.to_thread(input, ...)` — they do not block the event loop.
+- The `--yes` mode correctly auto-approves.
 
 ---
 
-### Krok 4: Implementacja entry pointu CLI (`src/cli.py`)
+### Step 4: Implementing CLI entry point (`src/cli.py`)
 
-**Plik**: `src/cli.py`
+**File**: `src/cli.py`
 
-Pełna implementacja z sekcji 3.1. Kluczowe elementy:
-1. `build_argument_parser()` — argparse z subcommand `run`.
-2. `async_main(args)` — asynchroniczny pipeline: parse → minimize → DI → orchestrator.run().
-3. `main()` — synchroniczny wrapper z `asyncio.run()` + obsługa wyjątków top-level.
+Full implementation from section 3.1. Key elements:
+1. `build_argument_parser()` — argparse with the `run` subcommand.
+2. `async_main(args)` — asynchronous pipeline: parse → minimize → DI → orchestrator.run().
+3. `main()` — synchronous wrapper with `asyncio.run()` + top-level exception handling.
 
-**Sprawdzenie**:
-- `fixy run ./issue.md` bez -targets → poprawne uruchomienie (pusta lista targets).
-- `fixy run ./issue.md -targets src/a.py src/b.py` → 2 pliki w targets.
-- `fixy run` bez ścieżki → argparse error.
-- `fixy run ./nonexistent.md` → error „Plik nie istnieje".
-- `fixy run ./issue.md --yes` → ostrzeżenie o auto-approve.
+**Check**:
+- `fixy run ./issue.md` without -targets → correct execution (empty targets list).
+- `fixy run ./issue.md -targets src/a.py src/b.py` → 2 files in targets.
+- `fixy run` without path → argparse error.
+- `fixy run ./nonexistent.md` → error "File does not exist".
+- `fixy run ./issue.md --yes` → auto-approve warning.
 
 ---
 
-### Krok 5: Wpięcie entry pointu w `main.py` / `pyproject.toml`
+### Step 5: Hooking up the entry point in `main.py` / `pyproject.toml`
 
-**Plik**: `main.py`
+**File**: `main.py`
 
 ```python
 from src.cli import main
@@ -872,24 +872,24 @@ if __name__ == "__main__":
     main()
 ```
 
-**Plik**: `pyproject.toml` (opcjonalnie, console script):
+**File**: `pyproject.toml` (optionally, console script):
 
 ```toml
 [project.scripts]
 fixy = "src.cli:main"
 ```
 
-Po `uv pip install -e .` (lub `pip install -e .`), komenda `fixy run ...` będzie dostępna globalnie.
+After `uv pip install -e .` (or `pip install -e .`), the `fixy run ...` command will be accessible globally.
 
-**Sprawdzenie**:
-- `python main.py run ./issue.md` działa.
-- `fixy run ./issue.md` działa (po instalacji console script).
+**Check**:
+- `python main.py run ./issue.md` works.
+- `fixy run ./issue.md` works (after console script installation).
 
 ---
 
-### Krok 6: Testy jednostkowe CLICallback (`tests/test_cli_callback.py`)
+### Step 6: CLICallback unit tests (`tests/test_cli_callback.py`)
 
-**Plik**: `tests/test_cli_callback.py`
+**File**: `tests/test_cli_callback.py`
 
 ```python
 import pytest
@@ -906,7 +906,7 @@ from src.models import (
 
 @pytest.fixture
 def console() -> Console:
-    """Console renderujący do StringIO (bez rzeczywistego terminala)."""
+    """Console rendering to StringIO (no physical terminal)."""
     return Console(file=StringIO(), force_terminal=True)
 
 
@@ -924,17 +924,17 @@ def auto_callback(console: Console) -> RichCLICallback:
 
 @pytest.mark.asyncio
 async def test_display_plan_renders_table(callback: RichCLICallback):
-    """Plan wyświetla Rich Table z poprawnymi kolumnami."""
+    """Plan displays a Rich Table with correct columns."""
     plan = [
         FileAction(
             action_type=ActionType.MODIFY,
             file_path="src/main.py",
-            description="Napraw import",
+            description="Fix import",
         ),
         FileAction(
             action_type=ActionType.CREATE,
             file_path="src/utils.py",
-            description="Nowy moduł pomocniczy",
+            description="New generic module",
         ),
     ]
     await callback.display_plan(plan)
@@ -949,32 +949,32 @@ async def test_display_plan_renders_table(callback: RichCLICallback):
 
 @pytest.mark.asyncio
 async def test_ask_approval_yes(callback: RichCLICallback):
-    """Odpowiedź 'y' → True."""
+    """'y' response → True."""
     with patch("src.cli_callback.asyncio.to_thread", return_value="y"):
-        result = await callback.ask_approval("Zatwierdzić?")
+        result = await callback.ask_approval("Approve?")
     assert result is True
 
 
 @pytest.mark.asyncio
 async def test_ask_approval_empty_enter(callback: RichCLICallback):
-    """Pusty Enter → True (domyślne Yes)."""
+    """Empty Enter → True (default Yes)."""
     with patch("src.cli_callback.asyncio.to_thread", return_value=""):
-        result = await callback.ask_approval("Zatwierdzić?")
+        result = await callback.ask_approval("Approve?")
     assert result is True
 
 
 @pytest.mark.asyncio
 async def test_ask_approval_no(callback: RichCLICallback):
-    """Odpowiedź 'n' → False."""
+    """'n' response → False."""
     with patch("src.cli_callback.asyncio.to_thread", return_value="n"):
-        result = await callback.ask_approval("Zatwierdzić?")
+        result = await callback.ask_approval("Approve?")
     assert result is False
 
 
 @pytest.mark.asyncio
 async def test_ask_approval_auto_mode(auto_callback: RichCLICallback):
-    """Tryb --yes → zawsze True bez pytania."""
-    result = await auto_callback.ask_approval("Zatwierdzić?")
+    """--yes mode → always True without asking."""
+    result = await auto_callback.ask_approval("Approve?")
     assert result is True
 
 
@@ -982,16 +982,16 @@ async def test_ask_approval_auto_mode(auto_callback: RichCLICallback):
 
 @pytest.mark.asyncio
 async def test_ask_clarification_returns_input(callback: RichCLICallback):
-    """Zwraca odpowiedź użytkownika (stripped)."""
+    """Returns the user response (stripped)."""
     with patch("src.cli_callback.asyncio.to_thread", return_value="  src/api.py  "):
-        result = await callback.ask_clarification("Podaj ścieżkę pliku")
+        result = await callback.ask_clarification("Provide file path")
     assert result == "src/api.py"
 
 
 @pytest.mark.asyncio
 async def test_ask_clarification_auto_mode(auto_callback: RichCLICallback):
-    """Tryb --yes → pusty string."""
-    result = await auto_callback.ask_clarification("Podaj ścieżkę")
+    """--yes mode → empty string."""
+    result = await auto_callback.ask_clarification("Provide path")
     assert result == ""
 
 
@@ -999,27 +999,27 @@ async def test_ask_clarification_auto_mode(auto_callback: RichCLICallback):
 
 @pytest.mark.asyncio
 async def test_display_diff_renders_syntax(callback: RichCLICallback):
-    """Diff renderuje się z syntax highlighting (nie rzuca wyjątku)."""
+    """Diff is rendered with syntax highlighting (does not throw exception)."""
     diff = "--- a/src/main.py\n+++ b/src/main.py\n@@ -1,3 +1,3 @@\n-old\n+new\n same"
     await callback.display_diff(diff)
     output = callback._console.file.getvalue()
-    assert "old" in output or "new" in output  # Rich renderuje z kolorami
+    assert "old" in output or "new" in output  # Rich renders with colors
 
 
 # --- display_trace ---
 
 @pytest.mark.asyncio
 async def test_display_trace_renders_status(callback: RichCLICallback):
-    """Trace wyświetla status i eventy."""
+    """Trace displays status and events."""
     trace = ExecutionTraceLog(
         original_task=TaskRequest(
-            problem_definition="Bug w API",
-            expected_results="Testy przechodzą",
+            problem_definition="Bug in API",
+            expected_results="Tests pass",
         ),
         final_status=ExecutionTraceLogStatus.SUCCESS,
         retries_used=1,
         trace_events_log=[
-            "[ORCHESTRATOR] Plan zatwierdzony.",
+            "[ORCHESTRATOR] Plan approved.",
             "[CODER] Attempt 1/3 for src/api.py (MODIFY)",
             "[GATEKEEPER] APPROVED: OK",
         ],
@@ -1033,23 +1033,23 @@ async def test_display_trace_renders_status(callback: RichCLICallback):
 
 @pytest.mark.asyncio
 async def test_display_error_renders_panel(callback: RichCLICallback):
-    """Błąd renderuje się w czerwonym panelu."""
-    await callback.display_error("Coś poszło nie tak")
+    """Error is rendered in a red panel."""
+    await callback.display_error("Something went wrong")
     output = callback._console.file.getvalue()
-    assert "Coś poszło nie tak" in output
+    assert "Something went wrong" in output
 ```
 
-**Sprawdzenie**:
-- Testy nie wymagają rzeczywistego terminala (Rich Console z `file=StringIO()`).
-- 10 testów pokrywających wszystkie 6 metod CLICallbackProtocol.
-- Testy trybu `--yes` potwierdzają auto-approve.
-- Mock'owany `asyncio.to_thread` — brak blocking I/O w testach.
+**Check**:
+- Tests do not require a physical terminal (Rich Console with `file=StringIO()`).
+- 10 tests covering all 6 CLICallbackProtocol methods.
+- `--yes` mode tests confirm auto-approve.
+- Mocked `asyncio.to_thread` — no blocking I/O in tests.
 
 ---
 
-### Krok 7: Testy integracyjne CLI (`tests/test_cli_integration.py`)
+### Step 7: CLI Integration Tests (`tests/test_cli_integration.py`)
 
-**Plik**: `tests/test_cli_integration.py`
+**File**: `tests/test_cli_integration.py`
 
 ```python
 import pytest
@@ -1058,7 +1058,7 @@ from src.cli import build_argument_parser, async_main
 
 
 def test_argparse_run_with_task_file():
-    """Poprawne parsowanie 'run ./issue.md'."""
+    """Correct execution of 'run ./issue.md' parsing."""
     parser = build_argument_parser()
     args = parser.parse_args(["run", "./issue.md"])
     assert args.command == "run"
@@ -1068,65 +1068,66 @@ def test_argparse_run_with_task_file():
 
 
 def test_argparse_run_with_targets():
-    """Poprawne parsowanie z -targets."""
+    """Correct parsing with -targets."""
     parser = build_argument_parser()
     args = parser.parse_args(["run", "./issue.md", "-targets", "a.py", "b.py"])
     assert args.targets == ["a.py", "b.py"]
 
 
 def test_argparse_run_with_yes():
-    """Poprawne parsowanie --yes."""
+    """Correct parsing of --yes."""
     parser = build_argument_parser()
     args = parser.parse_args(["run", "./issue.md", "--yes"])
     assert args.yes is True
 
 
 def test_argparse_missing_command():
-    """Brak subcommand → SystemExit."""
+    """Missing subcommand → SystemExit."""
     parser = build_argument_parser()
     with pytest.raises(SystemExit):
         parser.parse_args([])
 ```
 
-**Sprawdzenie**:
-- Testy argparse nie wymagają serwisów ani I/O.
-- Walidacja poprawności parsowania flag `--yes`, `-targets`.
+**Check**:
+- `argparse` tests don't require services or I/O.
+- Proper validation of `--yes` and `-targets` flag parsing.
 
 ---
 
-## Podsumowanie Pliku Projektu
+## Project File Summary
 
 ```
 src/
 ├── cli.py                             # Entry point: argparse, DI, async pipeline (NEW)
-├── cli_callback.py                    # RichCLICallback — implementacja Protokołu (NEW)
-├── models.py                          # (bez zmian — konsumowany)
-├── exceptions.py                      # (bez zmian — konsumowany, zakłada G-5 ukończone)
+├── cli_callback.py                    # RichCLICallback — Protocol implementation (NEW)
+├── models.py                          # (no changes — consumed)
+├── exceptions.py                      # (no changes — consumed, assumes G-5 completed)
 ├── agents/
-│   ├── cli_protocol.py               # CLICallbackProtocol (zdefiniowany w orchestrator-plan)
-│   ├── orchestrator.py                # (konsumuje CLICallbackProtocol — bez zmian)
+│   ├── cli_protocol.py               # CLICallbackProtocol (defined in orchestrator-plan)
+│   ├── orchestrator.py                # (consumes CLICallbackProtocol — no changes)
 │   └── ...
 ├── services/
-│   ├── parser.py                      # parse_task_markdown() (konsumowany — bez zmian)
-│   ├── ast_minimizer.py               # minimize_context() (konsumowany — bez zmian)
-│   ├── openrouter_service.py          # (konsumowany — bez zmian)
-│   ├── execution.py                   # OEM (konsumowany — bez zmian)
-│   └── git_ops.py                     # GitManager (konsumowany — bez zmian)
-main.py                                # Zaktualizowany: from src.cli import main (MODIFY)
+│   ├── parser.py                      # parse_task_markdown() (consumed — no changes)
+│   ├── ast_minimizer.py               # minimize_context() (consumed — no changes)
+│   ├── openrouter_service.py          # (consumed — no changes)
+│   ├── execution.py                   # OEM (consumed — no changes)
+│   └── git_ops.py                     # GitManager (consumed — no changes)
+main.py                                # Updated: from src.cli import main (MODIFY)
 pyproject.toml                         # + rich, + [project.scripts] (MODIFY)
 tests/
-├── test_cli_callback.py               # Unit testy RichCLICallback (NEW — 10 testów)
-├── test_cli_integration.py            # Testy argparse + DI (NEW — 4 testy)
+├── test_cli_callback.py               # RichCLICallback unit tests (NEW — 10 tests)
+├── test_cli_integration.py            # argparse + DI tests (NEW — 4 tests)
 ```
 
-### Zależności od innych planów:
-| Plan | Status | Wymagany przez CLI? |
+### Dependencies on other plans:
+| Plan | Status | Required by CLI? |
 |---|---|---|
-| Orchestrator (`orchestrator-agent-plan.md`) | ✅ Gotowy | **TAK** — definiuje `CLICallbackProtocol` i `OrchestratorService.run()` |
-| Parser (`parser-plan.md`) | 🟡 Do rozbudowy (G-7) | **TAK** — `parse_task_markdown()` wywoływana z `cli.py` |
-| AST Minimizer (w `parser-plan.md`) | 🟡 Do rozbudowy (G-7) | **TAK** — `minimize_context()` wywoływana z `cli.py` |
-| Exceptions (`src/exceptions.py`) | 🟡 Do zrobienia (G-5) | **TAK** — importowane w `cli.py` error handling |
-| LLM Service | ✅ Gotowy | **TAK** — instancjonowany w DI wewnątrz `cli.py` |
-| Coder Agent | ✅ Gotowy | Pośrednio — wstrzykiwany do Orkiestratora |
-| Gatekeeper Agent | ✅ Gotowy | Pośrednio — wstrzykiwany do Orkiestratora |
-| Git/OEM Manager | 🟡 Do rozbudowy (G-6) | **TAK** — instancjonowane w DI wewnątrz `cli.py` |
+| Orchestrator (`orchestrator-agent-plan.md`) | ✅ Ready | **YES** — defines `CLICallbackProtocol` and `OrchestratorService.run()` |
+| Parser (`parser-plan.md`) | 🟡 To Expand (G-7) | **YES** — `parse_task_markdown()` invoked from `cli.py` |
+| AST Minimizer (in `parser-plan.md`) | 🟡 To Expand (G-7) | **YES** — `minimize_context()` invoked from `cli.py` |
+| Exceptions (`src/exceptions.py`) | 🟡 To Do (G-5) | **YES** — imported in `cli.py` error handling |
+| LLM Service | ✅ Ready | **YES** — instantiated in DI inside `cli.py` |
+| Coder Agent | ✅ Ready | Indirectly — injected into Orchestrator |
+| Gatekeeper Agent | ✅ Ready | Indirectly — injected into Orchestrator |
+| Git/OEM Manager | 🟡 To Expand (G-6) | **YES** — instantiated in DI inside `cli.py` |
+

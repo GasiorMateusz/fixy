@@ -51,12 +51,12 @@ def minimized() -> int:
     assert "def minimized() -> int: ..." in mini
 
 def test_minimize_syntax_error_fallback(tmp_path):
-    code = "def oops():\\nniepoprawny kod python{"
+    code = "def oops():\\ninvalid python code{"
     file = tmp_path / "test.py"
     file.write_text(code, encoding="utf-8")
     
     ctx = minimize_context(str(file))
-    # Na fallbacku dostajemy po prostu tekst z powrotem.
+    # On fallback, we just get the text back.
     assert ctx.minimized_content == code
 
 def test_minimize_non_python_fallback(tmp_path):
@@ -69,4 +69,4 @@ def test_minimize_non_python_fallback(tmp_path):
 
 def test_minimize_file_not_found():
     with pytest.raises(FileNotFoundError):
-        minimize_context("nieistnieje.py")
+        minimize_context("doesnotexist.py")

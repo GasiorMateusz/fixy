@@ -22,16 +22,16 @@ STATUS_COLORS = {
 }
 
 AUTO_APPROVE_WARNING = (
-    "[bold red]⚠  TRYB AUTO-APPROVE (--yes) AKTYWNY[/bold red]\n"
-    "[red]Wszystkie zatwierdzenia HITL zostaną automatycznie zaakceptowane.\n"
-    "NIE zalecane dla produkcyjnych repozytoriów.[/red]"
+    "[bold red]⚠  AUTO-APPROVE MODE (--yes) ACTIVE[/bold red]\n"
+    "[red]All HITL approvals will be automatically accepted.\n"
+    "NOT recommended for production repositories.[/red]"
 )
 
 
 class RichCLICallback:
     """
-    Implementacja CLICallbackProtocol z biblioteką Rich.
-    Renderuje plan, diff, trace, klaryfikację i approval w terminalu.
+    Rich library implementation of CLICallbackProtocol.
+    Renders plan, diff, trace, clarification, and approval in the terminal.
     """
 
     def __init__(self, console: Console, auto_approve: bool = False) -> None:
@@ -42,15 +42,15 @@ class RichCLICallback:
             self._console.print(Panel(AUTO_APPROVE_WARNING, border_style="red"))
 
     async def display_plan(self, plan: List[FileAction]) -> None:
-        """Renderuje plan wykonania jako Rich Table z FileActions."""
+        """Renders the execution plan as a Rich Table with FileActions."""
         self._console.print()
-        self._console.print("[bold]📋 Plan wykonania[/bold]")
+        self._console.print("[bold]📋 Execution Plan[/bold]")
 
         table = Table(show_header=True, header_style="bold cyan")
         table.add_column("#", style="dim", width=4)
-        table.add_column("Typ", style="bold", width=8)
-        table.add_column("Ścieżka pliku", style="green")
-        table.add_column("Opis zmian", style="white")
+        table.add_column("Type", style="bold", width=8)
+        table.add_column("File Path", style="green")
+        table.add_column("Description of changes", style="white")
 
         action_styles = {
             "MODIFY": "[yellow]MODIFY[/yellow]",
@@ -74,8 +74,8 @@ class RichCLICallback:
 
     async def ask_approval(self, prompt: str) -> bool:
         """
-        Wyświetla prompt zatwierdzenia i oczekuje Y/N.
-        W trybie --yes automatycznie zwraca True z ostrzeżeniem.
+        Displays an approval prompt and expects Y/N.
+        In --yes mode, automatically returns True with a warning.
         """
         if self._auto_approve:
             self._console.print(
@@ -86,37 +86,37 @@ class RichCLICallback:
         response = await asyncio.to_thread(
             input, f"{prompt} (Y/n, Enter = Yes): "
         )
-        return response.strip().lower() in ("", "y", "yes", "tak")
+        return response.strip().lower() in ("", "y", "yes")
 
     async def ask_clarification(self, question: str) -> str:
         """
-        Wyświetla pytanie klaryfikacyjne i oczekuje odpowiedzi.
-        W trybie --yes zwraca pusty string (brak dodatkowych informacji).
+        Displays a clarification question and expects an answer.
+        In --yes mode, returns an empty string (no additional information).
         """
         self._console.print()
         self._console.print(
             Panel(
                 question,
-                title="[bold yellow]❓ Wymagane doprecyzowanie[/bold yellow]",
+                title="[bold yellow]❓ Clarification required[/bold yellow]",
                 border_style="yellow",
             )
         )
 
         if self._auto_approve:
             self._console.print(
-                "[dim]→ AUTO-SKIP (--yes): brak dodatkowych informacji.[/dim]"
+                "[dim]→ AUTO-SKIP (--yes): no additional information.[/dim]"
             )
             return ""
 
         response = await asyncio.to_thread(
-            input, "Twoja odpowiedź: "
+            input, "Your answer: "
         )
         return response.strip()
 
     async def display_diff(self, diff: str) -> None:
-        """Renderuje diff zmian z syntax highlighting."""
+        """Renders the diff of changes with syntax highlighting."""
         self._console.print()
-        self._console.print("[bold]📝 Diff zmian:[/bold]")
+        self._console.print("[bold]📝 Diff of changes:[/bold]")
 
         syntax = Syntax(
             diff,
@@ -129,7 +129,7 @@ class RichCLICallback:
         self._console.print()
 
     async def display_trace(self, trace: ExecutionTraceLog) -> None:
-        """Renderuje podsumowanie ExecutionTraceLog jako Rich Panels + Table."""
+        """Renders the ExecutionTraceLog summary as Rich Panels + Table."""
         self._console.print()
 
         # --- Status panel ---
@@ -137,25 +137,25 @@ class RichCLICallback:
         self._console.print(
             Panel(
                 f"[{status_color}]{trace.final_status.value}[/{status_color}]",
-                title="[bold]📊 Status końcowy[/bold]",
+                title="[bold]📊 Final status[/bold]",
                 # Extract main color component (e.g. from 'bold green' -> 'green')
                 border_style=status_color.split()[-1],
             )
         )
 
-        # --- Statystyki ---
+        # --- Statistics ---
         stats_table = Table(show_header=False, box=None)
-        stats_table.add_column("Klucz", style="dim")
-        stats_table.add_column("Wartość", style="bold")
-        stats_table.add_row("Retries użyte (globalnie)", str(trace.retries_used))
+        stats_table.add_column("Key", style="dim")
+        stats_table.add_column("Value", style="bold")
+        stats_table.add_row("Retries used (globally)", str(trace.retries_used))
         stats_table.add_row(
-            "Retries per plik",
+            "Retries per file",
             ", ".join(
                 f"{k}: {v}" for k, v in trace.retries_per_file.items()
             ) or "—",
         )
         stats_table.add_row(
-            "Plan (plików)",
+            "Plan (files)",
             str(len(trace.plan)) if trace.plan else "—",
         )
         self._console.print(stats_table)
@@ -183,11 +183,11 @@ class RichCLICallback:
         self._console.print()
 
     async def display_error(self, message: str) -> None:
-        """Renderuje błąd w czerwonym panelu Rich."""
+        """Renders an error in a red Rich panel."""
         self._console.print(
             Panel(
                 f"[red]{message}[/red]",
-                title="[bold red]❌ Błąd[/bold red]",
+                title="[bold red]❌ Error[/bold red]",
                 border_style="red",
             )
         )

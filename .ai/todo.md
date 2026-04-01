@@ -1,26 +1,26 @@
 
 
-## Kolejność implementacji (referencyjna)
+## Implementation order (reference)
 
-```
-Faza 1: Fundamenty
-  ├── src/models.py                    ✅ Gotowe (dodano 9 brakujących modeli)
-  ├── src/exceptions.py                ✅ Gotowe (SecurityError, BudgetExhaustedError, itp.)
-  └── src/services/openrouter_service.py  ✅ Plan gotowy
+```text
+Phase 1: Foundations
+  ├── src/models.py                    ✅ Done (added 9 missing models)
+  ├── src/exceptions.py                ✅ Done (SecurityError, BudgetExhaustedError, etc.)
+  └── src/services/openrouter_service.py  ✅ Plan ready
 
-Faza 2: Narzędzia otoczenia
-  ├── src/services/parser.py           ✅ Plan gotowy (dodano wrapper minimize_context)
-  ├── src/services/ast_minimizer.py    ✅ Plan gotowy (dodano wrapper minimize_context)
-  ├── src/services/execution.py        ✅ Plan gotowy
-  └── src/services/git_ops.py          ✅ Plan gotowy (naprawiono DI)
+Phase 2: Surroundings tools
+  ├── src/services/parser.py           ✅ Plan ready (added minimize_context wrapper)
+  ├── src/services/ast_minimizer.py    ✅ Plan ready (added minimize_context wrapper)
+  ├── src/services/execution.py        ✅ Plan ready
+  └── src/services/git_ops.py          ✅ Plan ready (fixed DI)
 
-Faza 3: Agenty
-  ├── src/agents/coder.py              ✅ Plan gotowy (dodano GatekeeperInput)
-  ├── src/agents/gatekeeper.py         ✅ Plan gotowy
-  └── src/agents/orchestrator.py       ✅ Plan gotowy (obsługa DELETE, task_id)
+Phase 3: Agents
+  ├── src/agents/coder.py              ✅ Plan ready (added GatekeeperInput)
+  ├── src/agents/gatekeeper.py         ✅ Plan ready
+  └── src/agents/orchestrator.py       ✅ Plan ready (DELETE handling, task_id addition)
 
-Faza 4: Interfejs
-  ├── src/cli.py                       ✅ Plan gotowy (naprawiono DI)
-  ├── src/cli_callback.py              ✅ Plan gotowy
-  └── main.py                          ✅ Plan gotowy
+Phase 4: Interface
+  ├── src/cli.py                       ✅ Plan ready (fixed DI)
+  ├── src/cli_callback.py              ✅ Plan ready
+  └── main.py                          ✅ Plan ready
 ```

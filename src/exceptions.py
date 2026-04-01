@@ -1,19 +1,19 @@
 class FixyError(Exception):
-    """Bazowa klasa wyjątków dla aplikacji fixy."""
+    """Base exception class for the fixy application."""
     pass
 
 class GitDirtyWorkingTreeError(FixyError):
-    """Zgłaszany, gdy repozytorium gita ma niezatwierdzone zmiany (np. odrzuca uruchomienie Okiestratora)."""
+    """Raised when the git repository has uncommitted changes (e.g. denies running the Orchestrator)."""
     pass
 
 class BudgetExhaustedError(FixyError):
-    """Zgłaszany, gdy skończą się ponowienia prób w fail-safe budżecie pętli AI."""
+    """Raised when retries in the AI loop fail-safe budget are exhausted."""
     pass
 
 class SecurityError(FixyError):
-    """Zgłaszany z uwagi na naruszenie bezpieczeństwa (np. path traversal, ucieczka ze środowiska, niedozwolone komendy)."""
+    """Raised due to a security violation (e.g. path traversal, environment escape, forbidden commands)."""
     pass
 
 class ParseError(FixyError, ValueError):
-    """Zgłaszany w przypadku walidacji pliku md - złamane sekcje Markdown."""
+    """Raised on md file validation failure - broken Markdown sections."""
     pass

@@ -1,90 +1,90 @@
-# 1. Opis usługi i Interfejs
+# 1. Service Description and Interface
 
-Architektura warstwy dostępu do LLM opiera się o dedykowany interfejs, jednak na tym etapie kluczowym silnikiem jest biblioteka **Pydantic AI**. Eliminuje ona potrzebę ręcznego budowania zapytań HTTP czy definiowania `response_format`. Usługa pełni rolę adaptera pomiędzy naszymi strukturami zdefiniowanymi w `src/models.py` a frameworkiem Pydantic AI, udostępniając przy tym m.in. OpenRouter jako providera API dla modeli Gemini.
+The architecture of the LLM access layer is based on a dedicated interface, however, at this setup, the crucial engine is the **Pydantic AI** library. It eliminates the need to manually construct HTTP requests or define `response_format`. The service acts as an adapter between our structures defined in `src/models.py` and the Pydantic AI framework, providing among others OpenRouter as an API provider for Gemini models.
 
-### Definicja Interfejsu (Abstrakcja)
-Rozwiązanie bazuje na zachowaniu interfejsu (np. `LLMServiceInterface`), nakładając kontrakt na poniższe funkcjonalności:
+### Interface Definition (Abstraction)
+The solution is based on preserving an interface (e.g., `LLMServiceInterface`), imposing a contract on the following functionalities:
 - `async generate_structured_response[T: BaseModel](self, user_message: str, schema_cls: Type[T], system_message: Optional[str] = None, **kwargs) -> T`
 - `async stream_chat(self, user_message: str, system_message: Optional[str] = None, **kwargs) -> AsyncGenerator[str, None]`
 - `set_model(self, model_name: str) -> None`
 
-### Implementacja OpenRouter (`OpenRouterLLMService`)
-Główna klasa integracyjna wykorzystująca natywne wsparcie Pydantic AI dla modeli zgodnych z OpenAI API (klasa `OpenAIModel`). Poprzez zmianę `base_url` na adres OpenRouter oraz nadanie nagłówków konfiguracyjnych, usługa łączy rdzeń pydantic-ai ze środowiskiem OpenRouter (docelowo wykorzystując model bazowy wg `LLMConfig.default_model`).
+### OpenRouter Implementation (`OpenRouterLLMService`)
+The main integration class utilizing native Pydantic AI support for models compatible with the OpenAI API (`OpenAIModel` class). By changing `base_url` to the OpenRouter address and applying configuration headers, the service connects the pydantic-ai core with the OpenRouter environment (ultimately using the base model according to `LLMConfig.default_model`).
 
-# 2. Opis konstruktora
+# 2. Constructor Description
 
-Konstruktor usługi (`__init__`) konfiguruje zasady agenta bazując na modelu `LLMConfig` (zdefiniowanym w `src/models.py`) i wczytuje poświadczenia środowiskowe.
+The service constructor (`__init__`) configures agent rules based on the `LLMConfig` model (defined in `src/models.py`) and loads environmental credentials.
 
-### Parametry wejściowe (opcjonalne):
-- `config` (LLMConfig): Obiekt określający ramy limitów (temperatura, domyślna nazwa modelu). Jeśli nie podano, używany jest mechanizm domyślny z `LLMConfig()`.
-- `api_key` (str): Klucz do OpenRouter zaciągany bezpiecznie z pliku `.env.agent` (`OPENROUTER_API_KEY`).
-- `site_url` / `site_name` (str): Zmienne wymagane do zabezpieczenia i rankingu (nagłówki `HTTP-Referer` i `X-Title`).
+### Input Parameters (Optional):
+- `config` (LLMConfig): The object defining limits framework (temperature, default model name). If not provided, the default mechanism from `LLMConfig()` is used.
+- `api_key` (str): OpenRouter key fetched safely from the `.env.agent` file (`OPENROUTER_API_KEY`).
+- `site_url` / `site_name` (str): Variables required for security and ranking (`HTTP-Referer` and `X-Title` headers).
 
-### Czynności wykonywane podczas inicjalizacji:
-1. Weryfikacja pobranego klucza w środowisku sandboxowym.
-2. Inicjalizacja asynchronicznego klienta HTTP `openai.AsyncOpenAI` z właściwością `base_url="https://openrouter.ai/api/v1"` i dedykowanymi nagłówkami.
-3. Konstrukcja instancji pod-modelu dla frameworku: `OpenAIModel(config.default_model, openai_client=...)`.
+### Initialization Actions:
+1. Verification of the fetched key in a sandbox environment.
+2. Initialization of the asynchronous HTTP client `openai.AsyncOpenAI` with the property `base_url="https://openrouter.ai/api/v1"` and dedicated headers.
+3. Construction of the sub-model instance for the framework: `OpenAIModel(config.default_model, openai_client=...)`.
 
-# 3. Publiczne metody i pola
+# 3. Public Methods and Fields
 
-### Pola publiczne:
-- `config` (LLMConfig): Skonfigurowane z góry twarde środowisko pętli (Fail-Safe, limity, budżet retries).
-- `model` (Model z `pydantic_ai.models`): Skonfigurowana głowa serwisu trzymająca sesję.
+### Public Fields:
+- `config` (LLMConfig): Hardcoded loop environment configured in advance (Fail-Safe, limits, retries budget).
+- `model` (Model from `pydantic_ai.models`): Configured service head holding the session.
 
-### Metody publiczne:
+### Public Methods:
 - `async generate_structured_response(...)`
-  Najważniejsza z metod w ujęciu Human-in-The-Loop. Powołuje instancję `Agent(model=self.model, result_type=schema_cls, system_prompt=system_message)`. Dzięki `schema_cls` wymusza typowane generowanie tak specyficznych bytów z `models.py` jak `OrchestratorEvaluation`, `CodingAgentResult` czy `GatekeeperReview`.
-  Odpowiedź jest od razu zwalidowanym obiektem wybranego argumentu zwracanym jako `response.data`.
+  The most crucial method in the Human-in-The-Loop paradigm. It instantiates `Agent(model=self.model, result_type=schema_cls, system_prompt=system_message)`. Thanks to `schema_cls`, it enforces strongly-typed generation of such specific entities from `models.py` like `OrchestratorEvaluation`, `CodingAgentResult`, or `GatekeeperReview`.
+  The response is immediately a validated object of the selected argument returned as `response.data`.
 - `async stream_chat(...)`
-  Wrappuje mechanikę Pydantic AI `agent.run_stream(user_message)` udostępniając strumień poszczególnych chunków tekstowych pod logi do CLI. Każdy odebrany chunk powinien być jednocześnie dopisywany do `ExecutionTraceLog.trace_events_log` w celu zachowania pełnego audytu decyzji agenta.
+  Wraps Pydantic AI mechanics `agent.run_stream(user_message)` providing a stream of text chunks into CLI logs. Each received chunk should simultaneously be appended to `ExecutionTraceLog.trace_events_log` to maintain a full audit trail of agent decisions.
 - `set_model(self, model_name: str) -> None`
-  Tworzy nową głowicę modelu pod nową sygnaturę, wznawiając klienta i aktualizując `config.default_model`.
+  Creates a new model head under a new signature, reviving the client and updating `config.default_model`.
 
-# 4. Prywatne metody i pola
+# 4. Private Methods and Fields
 
-Zastosowanie Pydantic AI minimalizuje zrzucanie do prywatnych warstw procederu serializacji JSON czy parsowania payloadów, delegując je do stabilnego kodu biblioteki (agenci Pydantic AI natywnie zarządzają logiką Function Calling).
+Using Pydantic AI minimizes dumping JSON serialization or payload parsing processes into private layers, delegating them to the stable library code (Pydantic AI agents natively handle Function Calling logic).
 
-### Pola prywatne:
-- `_openai_client`: Egzemplarz utrzymywany w Puli połączeń obsługujący warstwę sieciową OpenRouter wewnątrz modelu.
+### Private Fields:
+- `_openai_client`: An instance maintained in the connection pool handling the OpenRouter network layer inside the model.
 
-# 5. Obsługa błędów
+# 5. Error Handling
 
-Model "Fail-Safe" przewidział zintegrowaną listę zdarzeń:
+The "Fail-Safe" model anticipated an integrated list of events:
 
-1. **Błędy Autoryzacyjne (`ValueError`)**: Wykastrowany proces zanim zacznie się uruchamiać - np. podana wartość klucza to NULL.
-2. **Problemy Sieciowe HTTP (np. Timeout, 429 RateLimit)**: Rzucane przez obiekty w bibliotece OpenAI wykorzystywanej głęboko pod Pydantic AI. Przewidzenie dekoratora (np. `tenacity.retry`) opartego na limicie `ExecutionConfig.http_max_retries` (domyślnie 3). Ten licznik jest **niezależny** od `LLMConfig.task_budget_retries`, który liczy wyłącznie iteracje pętli biznesowej Coder→Gatekeeper. Wyczerpanie limitu HTTP wyrzuca `FAIL_SAFE_TRIGGERED` z zapisem do Execution Trace.
-3. **Błędy Pydantic i Walidacji (`UnexpectedModelBehavior`/`ValidationError`)**: Gdy llm halucynuje lub model złamie strict mode odpowiedzi względem `GatekeeperReview` / `TaskRequest`. Usługa po złapaniu loguje ostrzeżenie w Trace i pozwala na retry w ramach budżetu pętli Coder→Gatekeeper (`task_budget_retries`). Wyczerpanie budżetu gracefully kończy zadanie.
+1. **Authorization Errors (`ValueError`)**: Process neutered before it begins running - e.g., the given key value is NULL.
+2. **HTTP Network Issues (e.g. Timeout, 429 RateLimit)**: Thrown by objects in the OpenAI library used deep underneath Pydantic AI. Expectoration of a decorator (e.g. `tenacity.retry`) based on the `ExecutionConfig.http_max_retries` limit (default 3). This counter is **independent** of `LLMConfig.task_budget_retries`, which strictly counts loops of the Coder→Gatekeeper business process. Exhausting the HTTP limit throws `FAIL_SAFE_TRIGGERED` logging it to the Execution Trace.
+3. **Pydantic and Validation Errors (`UnexpectedModelBehavior`/`ValidationError`)**: When the LLM hallucinates or the model violates strict response mode regarding `GatekeeperReview` / `TaskRequest`. The service after catching logs a warning into Trace and allows a retry within the Coder→Gatekeeper loop budget (`task_budget_retries`). Exhausting the budget gracefully ends the task.
 
-# 6. Kwestie bezpieczeństwa
+# 6. Security Matters
 
-- **Zabezpieczenie Kluczy (Secret Isolation)**: Autoryzacja i instancja połączeniowa oparta jest ukrytych parametrach i plikach z odcięciem na offline (`.env.agent`). Nie trafiają w struktury promptowane modelem, są wstrzyknięte do instancji Orkiestratora na wejściu.
-- **Odpowiedzi Trybu Strict ("Structured Outputs")**: Przepuszczenie silnego typowania i nakazów za pomocą natywnego Pydantic AI niweluje tzw. iniekcję w logikę (Prompt/Code Injection), ponieważ agent powołany poprzez argument `result_type` odepnie całą logikę wykraczającą poza opisane pole Pydanticiem w obiekcie DTO.
-- **Ograniczanie Funduszy**: Restrykcje zawarte w `LLMConfig` nakładają `max_tokens` na instancje zapytań agentowych chroniąc portfel.
+- **Secure Keys Management (Secret Isolation)**: Authorization and connection instance are based on hidden parameters and files with an offline cutoff (`.env.agent`). They do not end up in model-prompted structures, they are injected into the Orchestrator instance upon entry.
+- **Strict Mode Responses ("Structured Outputs")**: Executing strong typing and decrees using native Pydantic AI mitigates so-called logic injection (Prompt/Code Injection), because an agent instantiated via the `result_type` argument will decouple any logic exceeding the fields designated by Pydantic in the DTO object.
+- **Fund Restricting**: Restrictions included in `LLMConfig` enforce `max_tokens` on agent queries instances thus protecting the wallet.
 
-# 7. Plan wdrożenia krok po kroku
+# 7. Step-by-Step Implementation Plan
 
-**Krok 1. Inicjalizacja zależności systemu**
-- Instalacja frameworków pod egidą menedżera uwzględniająca `pydantic-ai`, klienta OpenAI, a także stabilną paczkę `pydantic` i weryfikatora zmiennych `python-dotenv`:
+**Step 1. System Dependencies Initialization**
+- Setup dependencies managed via uv involving `pydantic-ai`, OpenAI client, as well as stable `pydantic` and environment variable verifier `python-dotenv`:
   ```bash
   uv add pydantic-ai openai python-dotenv tenacity pydantic
   ```
 
-**Krok 2. Budowa Interfejsów Polimorficznych**
-- Implementacja ogólnodostępnego `LLMServiceInterface` (w np. `src/services/llm_interface.py`) wymuszająca zgodność publicznych metod z modelami zadeklarowanymi w warstwie `src/models.py`.
+**Step 2. Building Polymorphic Interfaces**
+- Implementation of universally available `LLMServiceInterface` (in e.g., `src/services/llm_interface.py`) enforcing compatibility of public methods with models declared in the `src/models.py` tier.
 
-**Krok 3. Wdrażanie silnika OpenRouter za pomocą Pydantic AI**
-- Budowa usługi dedykowanej `OpenRouterLLMService` (w np. `src/services/openrouter_service.py`). Konfiguracja oprogramowanego połączenia asynchronicznego korzystając z nakładki w `pydantic_ai.models.openai` by zmusić go do słuchania `https://openrouter.ai/api/v1` zamiast natywnego OpenAI.
+**Step 3. OpenRouter Engine Deployment using Pydantic AI**
+- Building a dedicated service `OpenRouterLLMService` (in e.g., `src/services/openrouter_service.py`). Configuring the programmed async connection using a wrapper in `pydantic_ai.models.openai` forcing it to listen on `https://openrouter.ai/api/v1` instead of native OpenAI.
 
-**Krok 4. Opracowanie zapytania generatywnego opartego o `result_type`**
-- Podyktowanie logiki pobrania opartą o Agenta Pydantic AI:
+**Step 4. Development of Generative Query Over `result_type`**
+- Dictating retrieval logic relying upon a Pydantic AI Agent:
   ```python
   agent = Agent(self.model, result_type=schema_cls, system_prompt=system_message)
   response = await agent.run(user_message, model_settings={"temperature": self.config.temperature, "max_tokens": self.config.max_tokens})
   return response.data
   ```
 
-**Krok 5. Ograniczanie Zapytań zgodnie z "Fail-Safe Budget"**
-- Nakładanie zaporowych asertywnych warstw try/except z uwzględnieniem podpowiadanej puli wewnątrz konstruktorów retries ograniczając pule budżetu pętlowego rzutującego się na bramkarzy oraz niepowodzenia sieciowe. Logowania we framework (np. `Trace Log`) po odcięciu dostępu.
+**Step 5. Restricting Queries aligned with "Fail-Safe Budget"**
+- Supplying defensive assert try/except layers considering prompt pools within retry constructors limiting the loop budget hitting gatekeepers and network failures. Logging to the framework (e.g. `Trace Log`) after access is severed.
 
-**Krok 6. Testowanie Rozwiązania (Dry-Run i TestModel)**
-- Aplikacja jednostkowa w użyciu klasy Pydantic AI `TestModel` symulującej operacyjność zwracanych formatów (wymuszającej zwrócenie np. sztucznego obiektu dewelopera pod `CodingAgentResult` by zabezpieczyć aplikacje na sucho), plus ewentualnie wykonanie end-2-end pod próbę w CLI z pingiem w infrastrukturę chmurową Gemini.
+**Step 6. Solution Testing (Dry-Run and TestModel)**
+- Unit application applying the Pydantic AI `TestModel` class simulating the operational state of returning formats (forcing a mockup developer object to be returned for `CodingAgentResult` to secure drywall testing), alongside possibly end-to-end execution testing within the CLI coupled with cloud-base pinging routing towards Gemini.

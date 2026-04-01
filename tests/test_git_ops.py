@@ -19,7 +19,7 @@ def git_manager(mock_oem):
 
 @pytest.mark.asyncio
 async def test_dirty_tree_clean(git_manager, mock_oem):
-    # git status --porcelain zwraca pusty ciąg znaków
+    # git status --porcelain returns an empty string
     mock_oem._run_subprocess.return_value = CommandExecutionResult(
         exit_code=0, stdout="", stderr="", execution_time_seconds=0.1, timeout_triggered=False
     )
@@ -30,7 +30,7 @@ async def test_dirty_tree_clean(git_manager, mock_oem):
 
 @pytest.mark.asyncio
 async def test_dirty_tree_dirty(git_manager, mock_oem):
-    # git status zwraca jakieś modyfikacje
+    # git status returns some modifications
     mock_oem._run_subprocess.return_value = CommandExecutionResult(
         exit_code=0, stdout=" M file.txt", stderr="", execution_time_seconds=0.1, timeout_triggered=False
     )
@@ -40,7 +40,7 @@ async def test_dirty_tree_dirty(git_manager, mock_oem):
 
 @pytest.mark.asyncio
 async def test_create_branch(git_manager, mock_oem):
-    # get_current_branch zwraca 'main'
+    # get_current_branch returns 'main'
     mock_oem._run_subprocess.side_effect = [
         CommandExecutionResult(exit_code=0, stdout="main\n", stderr="", execution_time_seconds=0.1, timeout_triggered=False),
         CommandExecutionResult(exit_code=0, stdout="", stderr="", execution_time_seconds=0.1, timeout_triggered=False)

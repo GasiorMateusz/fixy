@@ -3,9 +3,9 @@ from src.models import FileAction, ExecutionTraceLog
 
 class CLICallbackProtocol(Protocol):
     """
-    Interfejs (structural typing) do komunikacji Orkiestratora z CLI.
-    Implementowany przez RichCLICallback.
-    Może być zamockowany w testach Orkiestratora.
+    Interface (structural typing) for Orchestrator communication with CLI.
+    Implemented by RichCLICallback.
+    Can be mocked in Orchestrator tests.
     """
     async def display_plan(self, plan: List[FileAction]) -> None: ...
     async def ask_approval(self, prompt: str) -> bool: ...

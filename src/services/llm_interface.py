@@ -6,8 +6,8 @@ T = TypeVar("T", bound=BaseModel)
 
 class LLMServiceInterface(ABC):
     """
-    Polimorficzny interfejs usługi dostępu do modelu LLM.
-    Wymusza kontrakt komunikacji ustrukturyzowanej (Pydantic-AI) i strumieniowanej.
+    Polymorphic interface for LLM model access.
+    Enforces a structured (Pydantic-AI) and streamed communication contract.
     """
 
     @abstractmethod
@@ -19,13 +19,13 @@ class LLMServiceInterface(ABC):
         **kwargs: Any
     ) -> T:
         """
-        Generuje walidowaną, ustrukturyzowaną odpowiedź modelu.
+        Generates a validated, structured model response.
         
-        :param user_message: Wiadomość użytkownika / polecenie.
-        :param schema_cls: Klasa Pydantic BaseModel (np. GatekeeperReview) oczekiwana na wyjściu.
-        :param system_message: Opcjonalny prompt systemowy definiujący rolę/kontekst agenta.
-        :param kwargs: Opcjonalne dodatkowe parametry.
-        :return: Zweryfikowany przez Pydantic obiekt typu schema_cls.
+        :param user_message: User message / command.
+        :param schema_cls: Expected Pydantic BaseModel class (e.g. GatekeeperReview) on output.
+        :param system_message: Optional system prompt defining the agent's role/context.
+        :param kwargs: Optional additional parameters.
+        :return: Object of type schema_cls verified by Pydantic.
         """
         pass
 
@@ -37,19 +37,19 @@ class LLMServiceInterface(ABC):
         **kwargs: Any
     ) -> AsyncGenerator[str, None]:
         """
-        Zwraca generator strumieniujący fragmenty tekstu z modelu.
+        Returns a generator streaming text chunks from the model.
         
-        :param user_message: Wiadomość użytkownika.
-        :param system_message: Opcjonalny kontekst systemowy.
-        :param kwargs: Dodatkowe argumenty.
+        :param user_message: User message.
+        :param system_message: Optional system context.
+        :param kwargs: Additional arguments.
         """
         pass
 
     @abstractmethod
     def set_model(self, model_name: str) -> None:
         """
-        Zmienia używany model dla przyszłych wywołań.
+        Changes the model used for future calls.
         
-        :param model_name: Nowa nazwa identyfikatora modelu (np. z OrchestratorConfig).
+        :param model_name: New model identifier (e.g. from OrchestratorConfig).
         """
         pass

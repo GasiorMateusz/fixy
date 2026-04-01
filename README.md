@@ -1,45 +1,45 @@
 # fixy
 
-> Autonomiczny asystent AI do rozwiązywania prostych zadań programistycznych i naprawy drobnych błędów — z pełną weryfikowalnością i kontrolą człowieka.
+> Autonomous AI assistant for solving simple programming tasks and fixing minor bugs — with full traceability and human control.
 
-**fixy** to narzędzie CLI oparte na agentach AI z pętlą rozumowania (Reasoning Loop), które przyjmuje ustrukturyzowane zgłoszenie problemu w pliku Markdown, autonomicznie planuje i implementuje naprawę, a następnie prezentuje przetestowany, sformatowany kod na dedykowanym branchu Git — do zatwierdzenia przez człowieka.
-
----
-
-## Spis treści
-
-- [Kluczowe cechy](#kluczowe-cechy)
-- [Architektura](#architektura)
-- [Pętla rozumowania](#pętla-rozumowania-reasoning-loop)
-- [Stos technologiczny](#stos-technologiczny)
-- [Struktura projektu](#struktura-projektu)
-- [Instalacja](#instalacja)
-- [Konfiguracja](#konfiguracja)
-- [Użycie](#użycie)
-- [Format zgłoszenia zadania](#format-zgłoszenia-zadania)
-- [Model bezpieczeństwa](#model-bezpieczeństwa)
-- [Budżet i Fail-Safe](#budżet-i-fail-safe)
-- [Modele danych (Pydantic)](#modele-danych-pydantic)
-- [Planowane wsparcie platform](#planowane-wsparcie-platform)
+**fixy** is a CLI tool based on AI agents with a Reasoning Loop that takes a structured problem report in a Markdown file, autonomously plans and implements the fix, and then presents the tested, formatted code on a dedicated Git branch — for human approval.
 
 ---
 
-## Kluczowe cechy
+## Table of Contents
 
-| Cecha | Opis |
+- [Key Features](#key-features)
+- [Architecture](#architecture)
+- [Reasoning Loop](#reasoning-loop)
+- [Tech Stack](#tech-stack)
+- [Project Structure](#project-structure)
+- [Installation](#installation)
+- [Configuration](#configuration)
+- [Usage](#usage)
+- [Task Submission Format](#task-submission-format)
+- [Security Model](#security-model)
+- [Budget and Fail-Safe](#budget-and-fail-safe)
+- [Data Models (Pydantic)](#data-models-pydantic)
+- [Planned Platform Support](#planned-platform-support)
+
+---
+
+## Key Features
+
+| Feature | Description |
 |---|---|
-| **Human-in-the-Loop** | Trójfazowa weryfikacja: klaryfikacja → zatwierdzenie planu → zatwierdzenie commitu. System **nigdy** nie modyfikuje kodu bez zgody użytkownika. |
-| **Minimalizacja halucynacji** | Drastyczne ograniczanie kontekstu przez analizę AST. LLM widzi tylko sygnatury + strefę edycji, nie cały projekt. |
-| **Izolacja środowiskowa** | Testy i kompilacja w hermetycznym sandboxie (`env = {}`). Klucze API nigdy nie trafiają do generowanego kodu. |
-| **Strict Schema** | Wszystkie odpowiedzi LLM wymuszone przez Pydantic (strict mode) — eliminacja halucynacji formatowych. |
-| **Automatyczne formatowanie** | Kod przechodzi przez Black (Python) / Prettier (TS/JS) przed każdą walidacją. |
-| **Izolacja Git** | Zmiany na dedykowanym branchu `fixy/task-XXX`. Zakaz automatycznego merge/push. |
-| **Budżet Fail-Safe** | Twardy limit iteracji zapobiegający nieskończonym pętlom i chroniący budżet API. |
-| **Execution Trace Log** | Pełna ścieżka audytu każdej decyzji — od zgłoszenia po commit. |
+| **Human-in-the-Loop** | Three-phase verification: clarification → plan approval → commit approval. The system **never** modifies code without user consent. |
+| **Hallucination Minimization** | Drastic context reduction through AST analysis. LLM sees only signatures + edit zone, not the whole project. |
+| **Environmental Isolation** | Tests and compilation in a hermetic sandbox (`env = {}`). API keys never reach the generated code. |
+| **Strict Schema** | All LLM responses enforced by Pydantic (strict mode) — elimination of format hallucinations. |
+| **Auto Formatting** | Code passes through Black (Python) / Prettier (TS/JS) before each validation. |
+| **Git Isolation** | Changes on a dedicated `fixy/task-XXX` branch. Automatic merge/push is forbidden. |
+| **Fail-Safe Budget** | Hard iteration limit preventing infinite loops and protecting the API budget. |
+| **Execution Trace Log** | Full audit trail of every decision — from submission to commit. |
 
 ---
 
-## Architektura
+## Architecture
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
@@ -47,220 +47,220 @@
 │  fixy run ./issue.md -targets src/main.py                       │
 └──────────────────────────┬──────────────────────────────────────┘
                            │
-              ┌────────────▼────────────┐
-              │   Parser Markdown       │  → TaskRequest
-              │   AST Context Minimizer │  → MinimizedContext[]
-              └────────────┬────────────┘
+               ┌────────────▼────────────┐
+               │   Markdown Parser       │  → TaskRequest
+               │   AST Context Minimizer │  → MinimizedContext[]
+               └────────────┬────────────┘
                            │
-              ┌────────────▼────────────────────────────┐
-              │         ORKIESTRATOR                     │
-              │  (Centralny węzeł decyzyjny)            │
-              │                                         │
-              │  • Planowanie (LLM → OrchestratorEval)  │
-              │  • Tryb Klaryfikacji (HITL)              │
-              │  • Zatwierdzenie Planu (HITL: Y/N)      │
-              │  • Delegacja do sub-agentów              │
-              │  • Zarządzanie budżetem                  │
-              └────────┬───────────────────────┬────────┘
-                       │                       │
-          ┌────────────▼───────┐    ┌──────────▼──────────┐
-          │    Coder Agent     │    │   Git Manager        │
-          │  (generuje kod)    │    │  (branch, diff,      │
-          └────────┬───────────┘    │   commit)            │
-                   │                └─────────────────────┘
-          ┌────────▼───────────┐
-          │  OEM (Offline      │
-          │  Execution Manager)│
-          │  • Zapis na dysk   │
-          │  • Black/Prettier  │
-          │  • Testy (sandbox) │
-          └────────┬───────────┘
-                   │
-          ┌────────▼───────────┐
-          │  Gatekeeper Agent  │
-          │  (walidacja kodu)  │
-          │  • Faza 1: testy   │
-          │  • Faza 2: LLM     │
-          └────────────────────┘
+               ┌────────────▼────────────────────────────┐
+               │         ORCHESTRATOR                     │
+               │  (Central Decision Node)               │
+               │                                         │
+               │  • Planning (LLM → OrchestratorEval)    │
+               │  • Clarification Mode (HITL)            │
+               │  • Plan Approval (HITL: Y/N)            │
+               │  • Delegation to sub-agents             │
+               │  • Budget Management                    │
+               └────────┬───────────────────────┬────────┘
+                        │                       │
+           ┌────────────▼───────┐    ┌──────────▼──────────┐
+           │    Coder Agent     │    │   Git Manager        │
+           │  (generates code)  │    │  (branch, diff,      │
+           └────────┬───────────┘    │   commit)            │
+                    │                └─────────────────────┘
+           ┌────────▼───────────┐
+           │  OEM (Offline      │
+           │  Execution Manager)│
+           │  • Disk saving     │
+           │  • Black/Prettier  │
+           │  • Tests (sandbox) │
+           └────────┬───────────┘
+                    │
+           ┌────────▼───────────┐
+           │  Gatekeeper Agent  │
+           │  (code validation) │
+           │  • Phase 1: tests  │
+           │  • Phase 2: LLM    │
+           └────────────────────┘
 ```
 
 ---
 
-## Pętla rozumowania (Reasoning Loop)
+## Reasoning Loop
 
-System operuje w hierarchicznej pętli `Orkiestrator → Coder → OEM → Gatekeeper`:
+The system operates in a hierarchical `Orchestrator → Coder → OEM → Gatekeeper` loop:
 
 ```
-1. WEJŚCIE         Użytkownik tworzy plik Markdown z opisem problemu
-                   └─▶ Parser → TaskRequest + MinimizedContext[]
+1. INPUT          User creates a Markdown file with a problem description
+                  └─▶ Parser → TaskRequest + MinimizedContext[]
                    
-2. PLANOWANIE      Orkiestrator analizuje zgłoszenie (LLM)
-                   └─▶ OrchestratorEvaluation (is_actionable? execution_plan?)
+2. PLANNING       Orchestrator analyzes the report (LLM)
+                  └─▶ OrchestratorEvaluation (is_actionable? execution_plan?)
                    
-3. KLARYFIKACJA    Jeśli brak precyzji → pytanie do użytkownika
-   (opcjonalne)    └─▶ max 3 rundy, potem Fail-Safe
+3. CLARIFICATION  If precision is missing → question to the user
+   (optional)     └─▶ max 3 rounds, then Fail-Safe
 
-4. ZATWIERDZENIE   Plan prezentowany w CLI → użytkownik: Y/N
-   PLANU (HITL)    └─▶ N = abort, Y = kontynuacja
+4. PLAN           Plan presented in CLI → user: Y/N
+   APPROVAL (HITL)└─▶ N = abort, Y = continue
 
-5. WYKONANIE       Per FileAction (sekwencyjnie):
-                   ┌─▶ Coder Agent generuje kod (CodingAgentResult)
-                   │   OEM zapisuje + formatuje (Black/Prettier)
-                   │   OEM uruchamia testy (sandbox, env={})
-                   │   Gatekeeper waliduje (deterministycznie + LLM)
-                   │   
-                   │   is_approved=True  → następny plik
-                   └── is_approved=False → retry z feedbackiem
-                       (max task_budget_retries iteracji)
+5. EXECUTION      Per FileAction (sequentially):
+                  ┌─▶ Coder Agent generates code (CodingAgentResult)
+                  │   OEM saves + formats (Black/Prettier)
+                  │   OEM runs tests (sandbox, env={})
+                  │   Gatekeeper validates (deterministically + LLM)
+                  │   
+                  │   is_approved=True  → next file
+                  └── is_approved=False → retry with feedback
+                      (max task_budget_retries iterations)
 
-6. FINALIZACJA     Git: commit na branch fixy/task-XXX
-                   CLI: diff prezentowany użytkownikowi → Y/N
-                   Zapis ExecutionTraceLog na dysk
+6. FINALIZATION   Git: commit on fixy/task-XXX branch
+                  CLI: diff presented to the user → Y/N
+                  ExecutionTraceLog saved to disk
 ```
 
 ---
 
-## Stos technologiczny
+## Tech Stack
 
-| Komponent | Technologia |
+| Component | Technology |
 |---|---|
-| Język | Python 3.14+ (strict typing) |
-| Framework agentowy | Pydantic AI |
-| Modele LLM | Gemini (via OpenRouter jako API proxy) |
-| Walidacja danych | Pydantic v2 (BaseModel, strict schemas) |
-| Formatowanie kodu | Black (Python), Prettier (TS/JS/inne) |
-| Zarządzanie zależnościami | `uv` |
-| Środowisko | python-dotenv (`.env.agent`) |
+| Language | Python 3.14+ (strict typing) |
+| Agent Framework | Pydantic AI |
+| LLM Models | Gemini (via OpenRouter as API proxy) |
+| Data Validation | Pydantic v2 (BaseModel, strict schemas) |
+| Code Formatting | Black (Python), Prettier (TS/JS/others) |
+| Dependency Management | `uv` |
+| Environment | python-dotenv (`.env.agent`) |
 
 ---
 
-## Struktura projektu
+## Project Structure
 
 ```
 fixy/
 ├── .ai/
 │   ├── agent/
-│   │   └── rules.md                    # Reguły architektoniczne i kodowe
+│   │   └── rules.md                    # Architectural and code rules
 │   └── planning/
-│       ├── prd.md                       # Dokument Wymagań Produktu
-│       ├── parser-plan.md               # Plan: Parser Markdown + AST Minimizer
+│       ├── prd.md                       # Product Requirements Document
+│       ├── parser-plan.md               # Plan: Markdown Parser + AST Minimizer
 │       ├── git-offline-manager-plan.md  # Plan: Git Manager + OEM
-│       ├── coder-agent-plan.md          # Plan: Sub-agent Kodujący
-│       ├── gatekeeper-agent-plan.md     # Plan: Sub-agent Bramkarz
-│       └── orchestrator-agent-plan.md   # Plan: Orkiestrator (główny agent)
+│       ├── coder-agent-plan.md          # Plan: Coding Sub-agent
+│       ├── gatekeeper-agent-plan.md     # Plan: Gatekeeper Sub-agent
+│       └── orchestrator-agent-plan.md   # Plan: Orchestrator (main agent)
 ├── src/
-│   ├── models.py                        # Modele Pydantic (DTOs, schematy)
-│   ├── exceptions.py                    # Wyjątki biznesowe (planowany)
+│   ├── models.py                        # Pydantic models (DTOs, schemas)
+│   ├── exceptions.py                    # Business exceptions
 │   ├── agents/
-│   │   ├── orchestrator.py              # OrchestratorService (planowany)
-│   │   ├── coder.py                     # CodingAgentService (planowany)
-│   │   ├── gatekeeper.py                # GatekeeperService (planowany)
-│   │   ├── cli_protocol.py              # CLICallbackProtocol (planowany)
+│   │   ├── orchestrator.py              # OrchestratorService
+│   │   ├── coder.py                     # CodingAgentService
+│   │   ├── gatekeeper.py                # GatekeeperService
+│   │   ├── cli_protocol.py              # CLICallbackProtocol
 │   │   └── prompts/
-│   │       ├── orchestrator_prompts.py  # Prompt systemowy Orkiestratora
-│   │       ├── coder_prompts.py         # Prompt systemowy Codera
-│   │       └── gatekeeper_prompts.py    # Prompt systemowy Bramkarza
+│   │       ├── orchestrator_prompts.py  # Orchestrator system prompt
+│   │       ├── coder_prompts.py         # Coder system prompt
+│   │       └── gatekeeper_prompts.py    # Gatekeeper system prompt
 │   ├── services/
-│   │   ├── openrouter_service.py        # OpenRouterLLMService (planowany)
-│   │   ├── execution.py                 # OfflineExecutionManager (planowany)
-│   │   └── git_ops.py                   # GitManager (planowany)
+│   │   ├── openrouter_service.py        # OpenRouterLLMService
+│   │   ├── execution.py                 # OfflineExecutionManager
+│   │   └── git_ops.py                   # GitManager
 │   └── utils/
-│       ├── path_validator.py            # Walidacja ścieżek (path traversal guard)
-│       └── plan_validator.py            # Walidacja bezpieczeństwa planu
+│       ├── path_validator.py            # Path validation (path traversal guard)
+│       └── plan_validator.py            # Plan security validation
 ├── tests/
 │   ├── test_coder_agent.py
 │   ├── test_gatekeeper_agent.py
 │   └── test_orchestrator.py
-├── main.py                              # Punkt wejścia
-├── task-template.md                     # Szablon zgłoszenia zadania
-├── .env.agent                           # Konfiguracja środowiskowa (nie w repo)
+├── main.py                              # Entry point
+├── task-template.md                     # Task submission template
+├── .env.agent                           # Env config (not in repo)
 └── pyproject.toml
 ```
 
 ---
 
-## Instalacja
+## Installation
 
-### Wymagania
+### Requirements
 
 - Python ≥ 3.14
-- `uv` (menedżer pakietów)
+- `uv` (package manager)
 - Git
-- Klucz API OpenRouter (z dostępem do modeli Gemini)
+- OpenRouter API key (with access to Gemini models)
 
-### Kroki
+### Steps
 
 ```bash
-# Sklonuj repozytorium
+# Clone the repository
 git clone <repo-url>
 cd fixy
 
-# Zainstaluj zależności
+# Sync dependencies
 uv sync
 
-# Skonfiguruj klucz API
+# Configure API key
 cp .env.agent.example .env.agent
-# Edytuj .env.agent i dodaj OPENROUTER_API_KEY=...
+# Edit .env.agent and add OPENROUTER_API_KEY=...
 ```
 
 ---
 
-## Konfiguracja
+## Configuration
 
-Cała konfiguracja środowiskowa ładowana jest z pliku **`.env.agent`** (nigdy z globalnych zmiennych systemowych):
+All environmental configuration is loaded from the **`.env.agent`** file (never from global system variables):
 
 ```env
 OPENROUTER_API_KEY=sk-or-...
 ```
 
-Konfiguracja parametrów LLM i wykonawczych odbywa się przez modele Pydantic:
+LLM and execution parameters are configured via Pydantic models:
 
-| Model | Parametr | Domyślnie | Opis |
+| Model | Parameter | Default | Description |
 |---|---|---|---|
-| `LLMConfig` | `default_model` | `google/gemini-2.5-pro` | Bazowy model LLM |
-| `LLMConfig` | `temperature` | `0.2` | Niska temperatura = mniej halucynacji |
-| `LLMConfig` | `max_tokens` | `4096` | Limit tokenów odpowiedzi |
-| `LLMConfig` | `task_budget_retries` | `3` | Max iteracji Coder→Gatekeeper per plik |
-| `ExecutionConfig` | `subprocess_timeout_seconds` | `20.0` | Kill-switch dla subprocess |
-| `ExecutionConfig` | `http_max_retries` | `3` | Retry sieciowe (niezależne od budżetu) |
-| `OrchestratorConfig` | `planning_model` | `google/gemini-2.5-pro` | Model do planowania |
-| `OrchestratorConfig` | `gatekeeper_model` | `google/gemini-2.0-flash` | Tańszy model do review |
-| `OrchestratorConfig` | `max_clarification_rounds` | `3` | Limit rund klaryfikacyjnych |
+| `LLMConfig` | `default_model` | `google/gemini-2.5-pro` | Base LLM model |
+| `LLMConfig` | `temperature` | `0.2` | Low temperature = less hallucination |
+| `LLMConfig` | `max_tokens` | `4096` | Response token limit |
+| `LLMConfig` | `task_budget_retries` | `3` | Max Coder→Gatekeeper retries per file |
+| `ExecutionConfig` | `subprocess_timeout_seconds` | `20.0` | Kill-switch for subprocess |
+| `ExecutionConfig` | `http_max_retries` | `3` | Network retries (independent of budget) |
+| `OrchestratorConfig` | `planning_model` | `google/gemini-2.5-pro` | Model for planning |
+| `OrchestratorConfig` | `gatekeeper_model` | `google/gemini-2.0-flash` | Cheaper model for review |
+| `OrchestratorConfig` | `max_clarification_rounds` | `3` | Clarification round limit |
 
 ---
 
-## Użycie
+## Usage
 
 ```bash
-# Podstawowe wywołanie z plikiem zgłoszenia
+# Basic call with a task file
 fixy run ./issue.md
 
-# Z jawnym wskazaniem plików docelowych
+# With explicit target files
 fixy run ./issue.md -targets src/services/api.py src/models.py
 ```
 
-### Przepływ interakcji
+### Interaction Flow
 
 ```
 $ fixy run ./issue.md -targets src/utils/math.py
 
-📋 Parsowanie zgłoszenia... OK
-🔍 Minimalizacja kontekstu AST... 1 plik (320 → 45 linii)
+📋 Parsing submission... OK
+🔍 Minimizing AST context... 1 file (320 → 45 lines)
 
-🤖 Orkiestrator analizuje problem...
-✅ Plan gotowy:
+🤖 Orchestrator analyzing problem...
+✅ Plan ready:
   1. [MODIFY] src/utils/math.py
-     └── Dodaj obsługę podatku VAT w funkcji calculate_total()
+     └── Add VAT handling in calculate_total() function
 
-Zaakceptować plan? (Y/N): Y
+Accept plan? (Y/N): Y
 
-⚙️  Coder Agent: generowanie kodu (próba 1/3)...
-🎨 Formatowanie: black src/utils/math.py... OK
-🧪 Testy: pytest tests/test_math.py... OK (exit_code=0)
-🔒 Gatekeeper: Faza 1 (deterministyczna)... PASS
-🔒 Gatekeeper: Faza 2 (LLM review)... APPROVED ✅
+⚙️  Coder Agent: generating code (attempt 1/3)...
+🎨 Formatting: black src/utils/math.py... OK
+🧪 Tests: pytest tests/test_math.py... OK (exit_code=0)
+🔒 Gatekeeper: Phase 1 (deterministic)... PASS
+🔒 Gatekeeper: Phase 2 (LLM review)... APPROVED ✅
 
-📝 Git: commit na branch fixy/task-001
+📝 Git: commit on fixy/task-001 branch
 ── diff ──────────────────────────────
   def calculate_total(items):
 -     return sum(item.price for item in items)
@@ -268,171 +268,171 @@ Zaakceptować plan? (Y/N): Y
 +     return subtotal * 1.23  # VAT 23%
 ──────────────────────────────────────
 
-Zatwierdzić commit? (Y/N): Y
+Approve commit? (Y/N): Y
 
-✅ Zadanie zakończone! Branch: fixy/task-001
-📊 Execution Trace Log zapisany: execution-trace-20260331-221500.json
+✅ Task completed! Branch: fixy/task-001
+📊 Execution Trace Log saved: execution-trace-20260331-221500.json
 ```
 
 ---
 
-## Format zgłoszenia zadania
+## Task Submission Format
 
-Zgłoszenia muszą być plikami Markdown zgodnym z szablonem [`task-template.md`](task-template.md):
+Submissions must be Markdown files compliant with the [`task-template.md`](task-template.md) template:
 
 ```markdown
-# Zgłoszenie zadania — fixy
+# Task submission — fixy
 
-## Definicja problemu (*)
+## Problem definition (*)
 
-<!-- WYMAGANE: Opisz precyzyjnie zaobserwowany defekt. -->
-<!-- Uwzględnij: co się dzieje, gdzie (ścieżki plików), kiedy (warunki reprodukcji). -->
+<!-- REQUIRED: Describe the observed defect precisely. -->
+<!-- Include: what happens, where (file paths), when (repro conditions). -->
 
-Funkcja `calculate_total()` w `src/utils/math.py` nie uwzględnia podatku VAT.
-Zwraca sumę netto zamiast brutto.
+The `calculate_total()` function in `src/utils/math.py` does not include VAT.
+It returns the net total instead of the gross total.
 
-## Proponowane rozwiązanie
+## Proposed solution
 
-<!-- OPCJONALNE: Twoja sugestia co do kierunku naprawy. -->
+<!-- OPTIONAL: Your suggestion for the repair direction. -->
 
-Dodać mnożnik `* 1.23` (23% VAT) do wyniku funkcji.
+Add a multiplier `* 1.23` (23% VAT) to the function result.
 
-## Oczekiwany rezultat (*)
+## Expected result (*)
 
-<!-- WYMAGANE: Oczekiwany stan po naprawie. -->
+<!-- REQUIRED: Expected state after repair. -->
 
-- Funkcja `calculate_total()` zwraca kwotę z VAT
-- Test `test_calculate_total` w `tests/test_math.py` przechodzi
+- `calculate_total()` function returns the amount with VAT
+- `test_calculate_total` test in `tests/test_math.py` passes
 ```
 
-| Sekcja | Wymagana | Mapowanie |
+| Section | Required | Mapping |
 |---|---|---|
-| `## Definicja problemu (*)` | ✅ Tak | → `TaskRequest.problem_definition` |
-| `## Proponowane rozwiązanie` | ❌ Nie | → `TaskRequest.proposed_solution` |
-| `## Oczekiwany rezultat (*)` | ✅ Tak | → `TaskRequest.expected_results` |
+| `## Problem definition (*)` | ✅ Yes | → `TaskRequest.problem_definition` |
+| `## Proposed solution` | ❌ No | → `TaskRequest.proposed_solution` |
+| `## Expected result (*)` | ✅ Yes | → `TaskRequest.expected_results` |
 
 ---
 
-## Model bezpieczeństwa
+## Security Model
 
-### Izolacja kluczy API
+### API Key Isolation
 
 ```
 ┌──────────────────────────────────────────────────┐
-│ Orkiestrator (Python runtime)                    │
+│ Orchestrator (Python runtime)                    │
 │  ├── OpenRouterLLMService                        │
-│  │    └── OPENROUTER_API_KEY (z .env.agent)      │ ← Klucz TYLKO tutaj
-│  ├── CodingAgentService (brak dostępu)           │
-│  ├── GatekeeperService  (brak dostępu)           │
+│  │    └── OPENROUTER_API_KEY (from .env.agent)   │ ← Key ONLY here
+│  ├── CodingAgentService (no access)              │
+│  ├── GatekeeperService  (no access)              │
 │  └── OEM                                         │
-│       └── env = {} (czysty sandbox)              │ ← Brak kluczy
+│       └── env = {} (clean sandbox)               │ ← No keys
 └──────────────────────────────────────────────────┘
 ```
 
-### Zabezpieczenia
+### Safeguards
 
-| Zabezpieczenie | Opis |
+| Safeguard | Description |
 |---|---|
-| **Offline sandbox** | Testy uruchamiane z `env = {}` — brak dostępu do zmiennych systemowych |
-| **Path traversal guard** | Walidacja ścieżek plików (`Path.resolve()`) — obrona przed `../../etc/passwd` |
-| **Blacklista ścieżek** | Zakaz modyfikacji `.env`, `.env.agent`, `.git/`, `node_modules/` |
-| **Shell injection guard** | Wszystkie subprocess z `shell=False` — brak wstrzykiwania komend |
-| **Prompt injection defense** | Strict schema (Pydantic AI) ogranicza wyjście LLM do zdefiniowanych pól |
-| **Anty-env-leak prompt** | Prompt Codera zabrania generowania kodu odczytującego `os.environ` |
-| **Dirty Working Tree Guard** | Git Manager odmawia startu z niezacommitowanymi zmianami |
-| **Zakaz merge/push** | Agent nie może mergować do `main` ani pushować do remote |
+| **Offline sandbox** | Tests run with `env = {}` — no access to system variables |
+| **Path traversal guard** | File path validation (`Path.resolve()`) — defense against `../../etc/passwd` |
+| **Path blacklist** | Forbids modification of `.env`, `.env.agent`, `.git/`, `node_modules/` |
+| **Shell injection guard** | All subprocesses with `shell=False` — no command injection |
+| **Prompt injection defense** | Strict schema (Pydantic AI) limits LLM output to defined fields |
+| **Anti-env-leak prompt** | Coder prompt forbids generating code that reads `os.environ` |
+| **Dirty Working Tree Guard** | Git Manager refuses to start with uncommitted changes |
+| **No autonomous merge/push** | Agent cannot merge to `main` or push to remote automatically |
 
 ---
 
-## Budżet i Fail-Safe
+## Budget and Fail-Safe
 
-System implementuje **ścisłą separację budżetów**, chroniącą przed nieskończonymi pętlami i nadmiernym zużyciem tokenów API:
+The system implements **strict budget separation**, protecting against infinite loops and excessive API token consumption:
 
 ```
 ┌───────────────────────────────────────────────────────┐
 │ task_budget_retries = 3  (per FileAction)              │
-│ Pętla biznesowa Coder→Gatekeeper.                     │
+│ Coder→Gatekeeper business loop.                        │
 │                                                       │
-│ Konsumowane WYŁĄCZNIE przez:                          │
+│ Consumed EXCLUSIVELY by:                              │
 │ • GatekeeperReview.is_approved == False                │
-│ • pydantic.ValidationError (halucynacja formatu)      │
-│ • ValueError (niezgodność ścieżki pliku)              │
+│ • pydantic.ValidationError (format hallucination)     │
+│ • ValueError (file path mismatch)                     │
 │                                                       │
-│ NIE konsumowane przez:                                │
+│ NOT consumed by:                                      │
 │ • HTTP timeouts / 429 (→ http_max_retries)            │
 │ • OEM subprocess timeouts (→ kill-switch 20s)         │
 ├───────────────────────────────────────────────────────┤
-│ max_clarification_rounds = 3  (Orkiestrator)          │
-│ Limit rund klaryfikacyjnych z użytkownikiem.           │
+│ max_clarification_rounds = 3  (Orchestrator)          │
+│ Clarification rounds limit with the user.              │
 ├───────────────────────────────────────────────────────┤
 │ http_max_retries = 3  (OpenRouterLLMService)          │
-│ Retry sieciowe — niezależne od budżetu biznesowego.   │
+│ Network retries — independent of business budget.     │
 ├───────────────────────────────────────────────────────┤
 │ subprocess_timeout = 20s  (OEM)                       │
-│ Kill-switch per subprocess — niezależny.               │
+│ Kill-switch per subprocess — independent.              │
 └───────────────────────────────────────────────────────┘
 ```
 
-**Strategia retry przy `ValidationError`**: Każdy `ValidationError` (zarówno z Codera jak i Bramkarza) konsumuje jedną iterację `task_budget_retries` i restartuje **pełny** cykl Coder→OEM→Gatekeeper.
+**Retry strategy on `ValidationError`**: Each `ValidationError` (both from Coder and Gatekeeper) consumes one iteration of `task_budget_retries` and restarts the **full** Coder→OEM→Gatekeeper cycle.
 
-Po wyczerpaniu budżetu:
+After budget exhaustion:
 - Status: `FAIL_SAFE_TRIGGERED`
-- Branch zostaje **zachowany** (nie kasowany) do ręcznego wglądu
-- `ExecutionTraceLog` zapisywany na dysk z pełną historią
+- Branch is **preserved** (not deleted) for manual review
+- `ExecutionTraceLog` saved to disk with full history
 
 ---
 
-## Modele danych (Pydantic)
+## Data Models (Pydantic)
 
-Wszystkie modele zdefiniowane w [`src/models.py`](src/models.py):
+All models defined in [`src/models.py`](src/models.py):
 
-### Konfiguracja
+### Configuration
 
-| Model | Opis |
+| Model | Description |
 |---|---|
-| `LLMConfig` | Parametry modelu LLM: model, temperatura, tokeny, budżet retry |
-| `ExecutionConfig` | Parametry OEM: timeout subprocess, ścieżka `.env.agent`, formattery |
+| `LLMConfig` | LLM model parameters: model, temperature, tokens, retry budget |
+| `ExecutionConfig` | OEM parameters: subprocess timeout, `.env.agent` path, formatters |
 
-### Wejście / Wyjście
+### Input / Output
 
-| Model | Producent | Konsument |
+| Model | Producer | Consumer |
 |---|---|---|
-| `TaskRequest` | Parser Markdown | Orkiestrator, Coder, Gatekeeper |
-| `MinimizedContext` | AST Context Minimizer | Orkiestrator → Coder |
-| `OrchestratorEvaluation` | Orkiestrator (LLM) | CLI (prezentacja planu) |
-| `FileAction` / `ActionType` | Orkiestrator | Coder, Gatekeeper |
+| `TaskRequest` | Markdown Parser | Orchestrator, Coder, Gatekeeper |
+| `MinimizedContext` | AST Context Minimizer | Orchestrator → Coder |
+| `OrchestratorEvaluation` | Orchestrator (LLM) | CLI (plan presentation) |
+| `FileAction` / `ActionType` | Orchestrator | Coder, Gatekeeper |
 | `CodingAgentResult` | Coder Agent (LLM) | OEM, Gatekeeper |
-| `GatekeeperReview` | Gatekeeper Agent | Orkiestrator (decyzja retry/approve) |
-| `CommandExecutionResult` | OEM (subprocess) | Gatekeeper (walidacja deterministyczna) |
-| `WriteAndFormatResult` | OEM (write_and_format) | Orkiestrator → Gatekeeper |
+| `GatekeeperReview` | Gatekeeper Agent | Orchestrator (retry/approve decision) |
+| `CommandExecutionResult` | OEM (subprocess) | Gatekeeper (deterministic validation) |
+| `WriteAndFormatResult` | OEM (write_and_format) | Orchestrator → Gatekeeper |
 
-### Audyt
+### Audit
 
-| Model | Opis |
+| Model | Description |
 |---|---|
-| `ExecutionTraceLog` | Pełny trace przebiegu zadania (retry, status, zdarzenia) |
+| `ExecutionTraceLog` | Full task execution trace (retry, status, events) |
 | `ExecutionTraceLogStatus` | Enum: PENDING → EXECUTING → SUCCESS / FAIL_SAFE_TRIGGERED |
 
 ---
 
-## Planowane wsparcie platform
+## Planned Platform Support
 
-MVP wspiera repozytoria bazujące na:
+MVP supports repositories based on:
 
-| Język | Formatter | Status |
+| Language | Formatter | Status |
 |---|---|---|
 | Python | Black | ✅ MVP |
 | TypeScript / JavaScript | Prettier | ✅ MVP |
-| Go | (planowany) | ✅ MVP |
+| Go | (planned) | ✅ MVP |
 
 ---
 
-## Licencja
+## License
 
-*Do ustalenia*
+*TBD*
 
 ---
 
-## Status projektu
+## Project Status
 
-🚧 **W fazie planowania** — architektura i modele danych zdefiniowane, implementacja w toku.
+🚧 **In planning phase** — architecture and data models defined, implementation in progress.

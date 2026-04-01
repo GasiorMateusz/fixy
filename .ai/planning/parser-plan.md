@@ -1,54 +1,54 @@
-# Implementation Plan: Narzędzia Otoczenia — Parser Markdown i Context Minimizer (AST)
+# Implementation Plan: Environment Tools — Markdown Parser and Context Minimizer (AST)
 
 <analysis>
 
-## Analiza wstępna
+## Preliminary Analysis
 
-### 1. Rola w pętli rozumowania (Reasoning Loop)
-Parser Markdown i AST Context Minimizer to **narzędzia wstępne** systemu „fixy" — deterministyczne moduły uruchamiane na samym początku pętli rozumowania, **przed** jakimkolwiek wywołaniem LLM. Nie są agentami AI.
+### 1. Role in the Reasoning Loop
+The Markdown Parser and AST Context Minimizer are **initial tools** of the "fixy" system — deterministic modules executed at the very beginning of the reasoning loop, **before** any LLM invocation. They are not AI agents.
 
-- **Parser Markdown (`MarkdownParser`)**: Parsuje plik zgłoszeniowy użytkownika (np. `task.md`) do ustrukturyzowanego obiektu `TaskRequest`. Używa wyrażeń regularnych do dopasowania nagłówków `## Definicja problemu (*)`, `## Oczekiwany rezultat (*)`, `## Proponowane rozwiązanie`. Waliduje obecność wymaganych sekcji i czyści komentarze HTML.
-- **AST Context Minimizer (`ASTContextMinimizer`)**: Parsuje pliki źródłowe Pythona przez moduł `ast` i redukuje ich drzewo do sygnatur (klasy, funkcje, dekoratory, importy) z obciętymi ciałami (`pass` / `...`). Obsługuje **expansion zones** — pozwala Orkiestratorowi zażądać rozwinięcia wybranej funkcji/klasy do pełnego kodu.
+- **Markdown Parser (`MarkdownParser`)**: Parses the user's submission file (e.g., `task.md`) into a structured `TaskRequest` object. It uses regular expressions to match headers `## Definicja problemu (*)`, `## Oczekiwany rezultat (*)`, `## Proponowane rozwiązanie`. It validates the presence of required sections and cleans HTML comments.
+- **AST Context Minimizer (`ASTContextMinimizer`)**: Parses Python source files via the `ast` module and reduces their tree to signatures (classes, functions, decorators, imports) with truncated bodies (`pass` / `...`). It supports **expansion zones** — allowing the Orchestrator to demand the expansion of a selected function/class to its full code.
 
-Oba moduły żyją na poziomie `src/services/` i są konsumowane przez CLI (DI) przed wstrzyknięciem wyników do `OrchestratorInput`.
+Both modules live at the `src/services/` level and are consumed by the CLI (DI) before injecting results into `OrchestratorInput`.
 
-### 2. Schematy Pydantic
-Istniejące modele pokrywają potrzeby:
-- `TaskRequest` — wynik parsera Markdown (problem_definition, expected_results, proposed_solution).
-- `MinimizedContext` — wynik minimalizacji AST (file_path, original_lines, minimized_content).
+### 2. Pydantic Schemas
+Existing models cover the needs:
+- `TaskRequest` — Markdown parser result (problem_definition, expected_results, proposed_solution).
+- `MinimizedContext` — AST minimization result (file_path, original_lines, minimized_content).
 
-Nie ma potrzeby tworzenia nowych modeli Pydantic. Oba wyjścia są już zdefiniowane w `src/models.py`.
+There is no need to create new Pydantic models. Both outputs are already defined in `src/models.py`.
 
-### 3. Interakcja z LLM — BRAK
-Parser i AST Minimizer **nie** wywołują `OpenRouterLLMService`. Są czysto deterministycznymi transformatorami tekstu. Ich wyniki trafiają do Orkiestratora, który buduje z nich `system_message` i `user_message` dla LLM.
+### 3. LLM Interaction — NONE
+The Parser and AST Minimizer **do not** invoke `OpenRouterLLMService`. They are purely deterministic text transformers. Their results go to the Orchestrator, which builds `system_message` and `user_message` for the LLM based on them.
 
-### 4. Bezpieczeństwo i izolacja
-- **Brak RCE**: `ast.parse()` dokonuje wyłącznie statycznej analizy drzewa AST — nie wykonuje kodu (brak `eval()`, `exec()`, `compile()` z trybem "exec").
-- **Path Traversal Guard**: Parser waliduje, czy ścieżka pliku leży w obrębie `project_root` (CWD).
-- **Brak połączeń sieciowych**: Zero callów HTTP. Moduły operują wyłącznie na lokalnym systemie plików.
-- **Bezpieczne odczytywanie plików**: Ograniczenie rozmiaru pliku wejściowego (np. max 50 000 linii) chroni przed atakiem memory exhaustion.
+### 4. Security and isolation
+- **No RCE**: `ast.parse()` performs exclusively static AST tree analysis — it does not execute code (no `eval()`, `exec()`, `compile()` with "exec" mode).
+- **Path Traversal Guard**: The parser validates whether the file path lies within `project_root` (CWD).
+- **No network connections**: Zero HTTP calls. The modules operate exclusively on the local file system.
+- **Safe file reading**: Limiting input file size (e.g., max 50,000 lines) protects against memory exhaustion attacks.
 
-### 5. Obsługa błędów
-- **Parser Markdown**: Brak wymaganej sekcji → `ValueError` → CLI prosi o poprawę pliku (nie zużywamy tokenów LLM).
-- **AST Minimizer**: `SyntaxError` → fallback do surowego tekstu obciętego do 500 linii.
-- **Ograniczenie MVP**: AST minimalizacja TYLKO dla plików Python (`.py`). Pliki TypeScript (`.ts`), Go (`.go`) i inne → fallback do surowego tekstu obciętego do 500 linii.
+### 5. Error Handling
+- **Markdown Parser**: Missing required section → `ValueError` → CLI requests file correction (we don't waste LLM tokens).
+- **AST Minimizer**: `SyntaxError` → fallback to raw text truncated to 500 lines.
+- **MVP limitation**: AST minimization ONLY for Python files (`.py`). TypeScript (`.ts`), Go (`.go`) and other files → fallback to raw text truncated to 500 lines.
 
 ### 6. Human-in-the-loop
-Parser i Minimizer nie kontaktują się z użytkownikiem. HITL odbywa się jedynie gdy:
-- Parser wykryje brak wymaganych sekcji → CLI (nie parser!) wyświetla błąd i prosi o poprawę.
-- AST minimalizacja nie powiedzie się → CLI wyświetla ostrzeżenie (warning), ale kontynuuje z fallbackiem.
+The Parser and Minimizer do not contact the user. HITL only occurs when:
+- The parser detects missing required sections → the CLI (not the parser!) displays an error and asks for correction.
+- AST minimization fails → the CLI displays a warning, but continues with the fallback.
 
 </analysis>
 
 ---
 
-## 1. Przegląd Funkcjonalności
+## 1. Feature Overview
 
-**Parser Markdown** i **AST Context Minimizer** to deterministyczne narzędzia wstępne uruchamiane na początku pętli rozumowania, zanim jakiekolwiek środki API zostaną wydane.
+The **Markdown Parser** and **AST Context Minimizer** are deterministic initial tools executed at the start of the reasoning loop before any API budget is spent.
 
-### Pozycja w Reasoning Loop:
+### Position in the Reasoning Loop:
 ```
-Użytkownik
+User
     │
     │  fixy run ./issue.md -targets src/api.py src/utils.py
     ▼
@@ -56,47 +56,47 @@ Użytkownik
 │                   src/cli.py                       │
 │                                                    │
 │  1. parse_task_markdown("./issue.md")              │
-│     ├── MarkdownParser                             │ ← TEN KOMPONENT
+│     ├── MarkdownParser                             │ ← THIS COMPONENT
 │     └── → TaskRequest                              │
 │                                                    │
 │  2. minimize_context("src/api.py")                 │
-│     ├── ASTContextMinimizer                        │ ← TEN KOMPONENT
-│     └── → MinimizedContext                          │
+│     ├── ASTContextMinimizer                        │ ← THIS COMPONENT
+│     └── → MinimizedContext                         │
 │                                                    │
 │  3. OrchestratorInput(                             │
-│       task=TaskRequest,                             │
-│       minimized_contexts=[MinimizedContext, ...],    │
-│       target_files=[...],                           │
-│       project_root=cwd,                             │
-│     )                                               │
+│       task=TaskRequest,                            │
+│       minimized_contexts=[MinimizedContext, ...],  │
+│       target_files=[...],                          │
+│       project_root=cwd,                            │
+│     )                                              │
 │                                                    │
 │  4. OrchestratorService.run(input, cli_callback)   │
 └───────────────────────────────────────────────────┘
 ```
 
-### Kluczowe cechy projektowe:
-- **Zero interakcji LLM** — oba moduły są czysto deterministyczne.
-- **Fail-fast parsing** — brak wymaganej sekcji Markdown → natychmiastowy błąd, zero zużytych tokenów.
-- **Drastyczna redukcja kontekstu** — plik 3000 linii → ~300 linii sygnatur + opcjonalne expansion zones.
-- **Bezpieczna analiza AST** — `ast.parse()` bez `eval()`, bez RCE.
-- **MVP: Python-only AST** — minimalizacja AST tylko dla `.py`; inne języki → fallback do raw text.
+### Key Design Features:
+- **Zero LLM interaction** — both modules are purely deterministic.
+- **Fail-fast parsing** — missing required Markdown section → immediate error, zero tokens wasted.
+- **Drastic context reduction** — a 3000-line file → ~300 lines of signatures + optional expansion zones.
+- **Safe AST analysis** — `ast.parse()` without `eval()`, no RCE.
+- **MVP: Python-only AST** — AST minimization only for `.py`; other languages → raw text fallback.
 
 ---
 
-## 2. Definicje Schematów (Modele Pydantic)
+## 2. Schema Definitions (Pydantic Models)
 
-### 2.1 Istniejące modele — wykorzystywane bez modyfikacji
+### 2.1 Existing models — used without modifications
 
-| Model | Rola |
+| Model | Role |
 |---|---|
-| `TaskRequest` | Wynik parsera Markdown: `problem_definition` (str), `expected_results` (str), `proposed_solution` (Optional[str]). |
-| `MinimizedContext` | Wynik minimalizacji AST: `file_path` (str), `original_lines` (int), `minimized_content` (str). |
+| `TaskRequest` | Markdown parser result: `problem_definition` (str), `expected_results` (str), `proposed_solution` (Optional[str]). |
+| `MinimizedContext` | AST minimization result: `file_path` (str), `original_lines` (int), `minimized_content` (str). |
 
-### 2.2 Kontrakt Parsowania Markdown
+### 2.2 Markdown Parsing Contract
 
-**Metoda publiczna**: `def parse_task_markdown(file_path: str) → TaskRequest`
+**Public method**: `def parse_task_markdown(file_path: str) → TaskRequest`
 
-**Regex dopasowujące sekcje** (case-insensitive, multiline):
+**Section matching regex** (case-insensitive, multiline):
 ```python
 SECTION_PATTERNS = {
     "problem_definition": r"^## Definicja problemu\s*\(\*\)\s*$",
@@ -105,27 +105,27 @@ SECTION_PATTERNS = {
 }
 ```
 
-**Logika ekstrakcji**:
-1. Treść między nagłówkiem `## X` a następnym `## Y` (lub EOF) to zawartość sekcji.
-2. Komentarze HTML (`<!-- ... -->`) są usuwane z wynikowego tekstu.
-3. Leading/trailing whitespace jest stripped.
+**Extraction Logic**:
+1. The content between the `## X` header and the next `## Y` header (or EOF) is the section body.
+2. HTML comments (`<!-- ... -->`) are stripped from the resulting text.
+3. Leading/trailing whitespace is stripped.
 
-**Reguły walidacji**:
-| Sekcja | Wymagana | Brak / pusta → |
+**Validation Rules**:
+| Section | Required | Missing / Empty → |
 |---|---|---|
-| `## Definicja problemu (*)` | ✅ Tak | `ValueError("Brak wymaganej sekcji: Definicja problemu")` |
-| `## Oczekiwany rezultat (*)` | ✅ Tak | `ValueError("Brak wymaganej sekcji: Oczekiwany rezultat")` |
-| `## Proponowane rozwiązanie` | ❌ Nie | `proposed_solution = None` |
+| `## Definicja problemu (*)` | ✅ Yes | `ValueError("Missing required section: Definicja problemu")` |
+| `## Oczekiwany rezultat (*)` | ✅ Yes | `ValueError("Missing required section: Oczekiwany rezultat")` |
+| `## Proponowane rozwiązanie` | ❌ No | `proposed_solution = None` |
 
-Sekcja traktowana jako **pusta** jeśli po usunięciu komentarzy HTML i whitespace zostaje pusty string.
+A section is considered **empty** if, after stripping HTML comments and formatting out whitespace, an empty string remains.
 
 ---
 
-## 3. Logika Agenta i Przepływ Danych
+## 3. Agent Logic and Data Flow
 
-### 3.1 Klasa `MarkdownParser`
+### 3.1 `MarkdownParser` class
 
-Plik: `src/services/parser.py`
+File: `src/services/parser.py`
 
 ```python
 import re
@@ -135,44 +135,44 @@ from typing import Optional, Dict
 from src.models import TaskRequest
 
 
-# Wzorce regex dla sekcji Markdown
+# Regex patterns for Markdown sections
 SECTION_PATTERNS: Dict[str, str] = {
     "problem_definition": r"^##\s+Definicja problemu\s*\(\*\)\s*$",
     "expected_results":   r"^##\s+Oczekiwany rezultat\s*\(\*\)\s*$",
     "proposed_solution":  r"^##\s+Proponowane rozwiązanie\s*$",
 }
 
-# Wzorzec komentarzy HTML do usunięcia
+# HTML comment pattern to scrub
 HTML_COMMENT_PATTERN = re.compile(r"<!--.*?-->", re.DOTALL)
 
-# Wzorzec dowolnego nagłówka ## (separator sekcji)
+# Any ## header pattern (section separator)
 NEXT_SECTION_PATTERN = re.compile(r"^##\s+", re.MULTILINE)
 
 
 class MarkdownParser:
     """
-    Deterministyczny parser plików Markdown ze zgłoszeniami fixy.
-    Wyciąga sekcje z formatu zdefiniowanego w task-template.md.
+    Deterministic parser for formatting fixy issue Markdown files.
+    Extracts sections defined in the task-template.md format.
     """
 
     @staticmethod
     def parse(file_path: str) -> TaskRequest:
         """
-        Parsuje plik Markdown i zwraca TaskRequest.
+        Parses a Markdown file and returns a TaskRequest.
 
         Args:
-            file_path: Ścieżka do pliku .md.
+            file_path: Path to the .md file.
 
         Returns:
-            TaskRequest z wyciągniętymi sekcjami.
+            TaskRequest with extracted sections.
 
         Raises:
-            ValueError: Brak wymaganej sekcji lub plik nie istnieje.
-            FileNotFoundError: Plik nie istnieje.
+            ValueError: Missing required section or file formatting.
+            FileNotFoundError: File does not exist.
         """
         path = Path(file_path)
         if not path.exists() or not path.is_file():
-            raise FileNotFoundError(f"Plik '{file_path}' nie istnieje.")
+            raise FileNotFoundError(f"File '{file_path}' does not exist.")
 
         raw_content = path.read_text(encoding="utf-8")
         sections = MarkdownParser._extract_sections(raw_content)
@@ -182,9 +182,9 @@ class MarkdownParser:
     @staticmethod
     def _extract_sections(content: str) -> Dict[str, Optional[str]]:
         """
-        Wyciąga treści sekcji na podstawie nagłówków.
-        Treść sekcji = tekst między ##-nagłówkiem a następnym ##-nagłówkiem (lub EOF).
-        Komentarze HTML są usuwane.
+        Extracts section contents based on headers.
+        Section content = text between a ##-header and the next ##-header (or EOF).
+        HTML comments are removed.
         """
         result: Dict[str, Optional[str]] = {
             "problem_definition": None,
@@ -197,18 +197,18 @@ class MarkdownParser:
             if match is None:
                 continue
 
-            # Pobierz tekst po nagłówku aż do następnego ## lub EOF
+            # Get text after the header until the next ## or EOF
             start_pos = match.end()
             rest = content[start_pos:]
 
-            # Znajdź następny nagłówek ##
+            # Find the next ## header
             next_section = NEXT_SECTION_PATTERN.search(rest)
             if next_section:
                 section_text = rest[:next_section.start()]
             else:
                 section_text = rest
 
-            # Wyczyść komentarze HTML i whitespace
+            # Strip HTML comments and whitespace
             cleaned = HTML_COMMENT_PATTERN.sub("", section_text).strip()
 
             if cleaned:
@@ -218,17 +218,17 @@ class MarkdownParser:
 
     @staticmethod
     def _validate_and_build(sections: Dict[str, Optional[str]]) -> TaskRequest:
-        """Waliduje wymagane sekcje i buduje TaskRequest."""
+        """Validates required sections and builds TaskRequest."""
         if sections["problem_definition"] is None:
             raise ValueError(
-                "Brak wymaganej sekcji: Definicja problemu (*).\n"
-                "Plik musi zawierać nagłówek '## Definicja problemu (*)'."
+                "Missing required section: Definicja problemu (*).\n"
+                "The file must contain the '## Definicja problemu (*)' header."
             )
 
         if sections["expected_results"] is None:
             raise ValueError(
-                "Brak wymaganej sekcji: Oczekiwany rezultat (*).\n"
-                "Plik musi zawierać nagłówek '## Oczekiwany rezultat (*)'."
+                "Missing required section: Oczekiwany rezultat (*).\n"
+                "The file must contain the '## Oczekiwany rezultat (*)' header."
             )
 
         return TaskRequest(
@@ -238,15 +238,15 @@ class MarkdownParser:
         )
 
 
-# Publiczna funkcja top-level (convenience wrapper)
+# Public top-level function (convenience wrapper)
 def parse_task_markdown(file_path: str) -> TaskRequest:
-    """Top-level wrapper: parsuje plik Markdown do TaskRequest."""
+    """Top-level wrapper: parses a Markdown file into TaskRequest."""
     return MarkdownParser.parse(file_path)
 ```
 
-### 3.2 Klasa `ASTContextMinimizer`
+### 3.2 `ASTContextMinimizer` class
 
-Plik: `src/services/ast_minimizer.py`
+File: `src/services/ast_minimizer.py`
 
 ```python
 import ast
@@ -256,18 +256,18 @@ from typing import Optional, Set
 from src.models import MinimizedContext
 
 
-# Limit linii dla fallback (raw text)
+# Line limit for formatting the fallback (raw text)
 _RAW_TEXT_FALLBACK_LINES = 500
 
-# Rozszerzenia obsługiwane przez AST (MVP: tylko Python)
+# Extensions supported by AST (MVP: Python only)
 _AST_SUPPORTED_EXTENSIONS = {".py"}
 
 
 class ASTContextMinimizer:
     """
-    Redukuje pliki źródłowe do sygnatur (klasy, funkcje, importy).
-    MVP: Obsługa AST tylko dla Pythona (.py).
-    Inne języki: fallback do surowego tekstu obciętego do N linii.
+    Reduces source files to formatting signatures (classes, functions, imports).
+    MVP: AST support only for Python (.py).
+    Other languages: formatting fallback to raw text truncated to N lines.
     """
 
     @staticmethod
@@ -277,23 +277,23 @@ class ASTContextMinimizer:
         expand_symbols: Optional[Set[str]] = None,
     ) -> MinimizedContext:
         """
-        Minimalizuje kontekst pliku źródłowego.
+        Minimizes source file context.
 
         Args:
-            file_path: Ścieżka do pliku źródłowego.
-            expand_symbols: Opcjonalny zbiór nazw symboli (funkcji/klas)
-                            do pełnego rozwinięcia (expansion zones).
-                            Np. {"calculate_total", "UserService"}.
+            file_path: Source file formatting path.
+            expand_symbols: Optional set of symbol names (functions/classes)
+                            for full expansion (expansion zones).
+                            E.g., {"calculate_total", "UserService"}.
 
         Returns:
-            MinimizedContext z okrojonym kodem.
+            MinimizedContext with truncated code.
 
         Raises:
-            FileNotFoundError: Plik nie istnieje.
+            FileNotFoundError: File does not exist.
         """
         path = Path(file_path)
         if not path.exists():
-            raise FileNotFoundError(f"Plik '{file_path}' nie istnieje.")
+            raise FileNotFoundError(f"File '{file_path}' does not exist.")
 
         raw_content = path.read_text(encoding="utf-8")
         original_lines = raw_content.count("\n") + 1
@@ -306,7 +306,7 @@ class ASTContextMinimizer:
                 expand_symbols=expand_symbols or set(),
             )
         else:
-            # Fallback dla nieobsługiwanych języków (TS, Go, etc.)
+            # Fallback for unsupported languages (TS, Go, etc.)
             minimized = ASTContextMinimizer._fallback_raw_text(raw_content)
 
         return MinimizedContext(
@@ -321,14 +321,14 @@ class ASTContextMinimizer:
         expand_symbols: Set[str],
     ) -> str:
         """
-        Używa ast.parse() + ast.NodeVisitor do redukcji kodu Python.
-        Zachowuje: sygnatury klas/funkcji, dekoratory, importy, stałe.
-        Obcina: ciała funkcji/metod (zastępuje '...'), docstringi (poza expansion zones).
+        Uses ast.parse() + ast.NodeVisitor for Python code reduction.
+        Retains: class/function formatting signatures, decorators, imports, constants.
+        Truncates: function/method formatting bodies (replaces with '...'), docstrings (outside expansion zones).
         """
         try:
             tree = ast.parse(source)
         except SyntaxError:
-            # Fallback przy błędzie składni
+            # Fallback on syntax error
             return ASTContextMinimizer._fallback_raw_text(source)
 
         visitor = _MinimizingVisitor(
@@ -342,8 +342,8 @@ class ASTContextMinimizer:
     @staticmethod
     def _fallback_raw_text(source: str) -> str:
         """
-        Fallback: zwróć surowy tekst obcięty do _RAW_TEXT_FALLBACK_LINES linii.
-        Używany gdy AST nie jest obsługiwane (TS/Go) lub gdy ast.parse() rzuci SyntaxError.
+        Fallback: return formatting raw text truncated to _RAW_TEXT_FALLBACK_LINES lines.
+        Used when AST is unsupported (TS/Go) or ast.parse() throws SyntaxError.
         """
         lines = source.splitlines()
         if len(lines) <= _RAW_TEXT_FALLBACK_LINES:
@@ -351,33 +351,33 @@ class ASTContextMinimizer:
 
         truncated = lines[:_RAW_TEXT_FALLBACK_LINES]
         truncated.append(
-            f"\n# ... (obcięto {len(lines) - _RAW_TEXT_FALLBACK_LINES} "
-            f"z {len(lines)} linii) ..."
+            f"\n# ... (truncated {len(lines) - _RAW_TEXT_FALLBACK_LINES} "
+            f"out of {len(lines)} lines) ..."
         )
         return "\n".join(truncated)
 ```
 
-### 3.3 Tabela obsługi węzłów AST
+### 3.3 AST Node Handling Table
 
-`_MinimizingVisitor` — klasa `ast.NodeVisitor` implementująca strategię redukcji:
+`_MinimizingVisitor` — an `ast.NodeVisitor` class implementing the reduction strategy:
 
-| Węzeł AST | Strategia | Przykład wyjścia |
+| AST Node | Strategy | Output Example |
 |---|---|---|
-| `ast.Import` | **Zachowaj w całości** | `import os` |
-| `ast.ImportFrom` | **Zachowaj w całości** | `from typing import List` |
-| `ast.ClassDef` | **Sygnatura + dekoratory**, ciało → rekurencja na metody | `class UserService:` |
-| `ast.FunctionDef` | **Sygnatura + dekoratory + zwracany typ**, ciało → `...` | `def calc(x: int) -> float: ...` |
-| `ast.AsyncFunctionDef` | Jak `FunctionDef` z `async` | `async def fetch(url: str) -> Response: ...` |
-| `ast.Assign` (moduł) | **Zachowaj** jeśli na poziomie modułu (stałe) | `MAX_RETRIES = 3` |
-| `ast.AnnAssign` (moduł) | **Zachowaj** jeśli na poziomie modułu | `config: LLMConfig = Field(...)` |
-| `ast.Expr` (docstring) | **Usuń** (oszczędność tokenów) | *(usunięty)* |
-| **Expansion zone** | **Zachowaj pełne ciało** funkcji/klasy z `expand_symbols` | Pełny kod funkcji |
+| `ast.Import` | **Preserve fully** | `import os` |
+| `ast.ImportFrom` | **Preserve fully** | `from typing import List` |
+| `ast.ClassDef` | **Signature + decorators**, body → method recursion | `class UserService:` |
+| `ast.FunctionDef` | **Signature + decorators + return type**, body → `...` | `def calc(x: int) -> float: ...` |
+| `ast.AsyncFunctionDef` | Like `FunctionDef` with `async` | `async def fetch(url: str) -> Response: ...` |
+| `ast.Assign` (module) | **Preserve** if at module level (constants) | `MAX_RETRIES = 3` |
+| `ast.AnnAssign` (module) | **Preserve** if at module level | `config: LLMConfig = Field(...)` |
+| `ast.Expr` (docstring) | **Remove** (token savings) | *(removed)* |
+| **Expansion zone** | **Preserve full body** of function/class from `expand_symbols` | Full function code |
 
 ```python
 class _MinimizingVisitor(ast.NodeVisitor):
     """
-    AST visitor redukujący drzewo Python do sygnatur.
-    Expansion zones: symbole z expand_symbols zachowują pełne ciała.
+    AST visitor reducing Python tree to signatures.
+    Expansion zones: symbols from expand_symbols preserve full bodies.
     """
 
     def __init__(
@@ -394,7 +394,7 @@ class _MinimizingVisitor(ast.NodeVisitor):
         return "\n".join(self._output_lines)
 
     def _get_source_segment(self, node: ast.AST) -> str:
-        """Pobiera oryginalne linie źródłowe dla węzła."""
+        """Retrieves original source lines for the node."""
         return ast.get_source_segment(
             "\n".join(self._source_lines), node
         ) or ""
@@ -411,18 +411,18 @@ class _MinimizingVisitor(ast.NodeVisitor):
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         indent = self._get_indent()
 
-        # Expansion zone — zachowaj pełne ciało
+        # Expansion zone — preserve full body
         if node.name in self._expand_symbols:
             self._output_lines.append(self._get_source_segment(node))
             return
 
-        # Dekoratory
+        # Decorators
         for decorator in node.decorator_list:
             self._output_lines.append(
                 f"{indent}@{self._get_source_segment(decorator)}"
             )
 
-        # Sygnatura klasy
+        # Class signature
         bases = ", ".join(
             self._get_source_segment(b) for b in node.bases
         )
@@ -432,7 +432,7 @@ class _MinimizingVisitor(ast.NodeVisitor):
         class_line += ":"
         self._output_lines.append(class_line)
 
-        # Rekurencja na metody (z podwyższonym indentowaniem)
+        # Method recursion (with increased formatting indent)
         self._indent_level += 1
         for child in node.body:
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -456,18 +456,18 @@ class _MinimizingVisitor(ast.NodeVisitor):
     ) -> None:
         indent = self._get_indent()
 
-        # Expansion zone — zachowaj pełne ciało
+        # Expansion zone — preserve full body
         if node.name in self._expand_symbols:
             self._output_lines.append(self._get_source_segment(node))
             return
 
-        # Dekoratory
+        # Decorators
         for decorator in node.decorator_list:
             self._output_lines.append(
                 f"{indent}@{self._get_source_segment(decorator)}"
             )
 
-        # Sygnatura
+        # Signature
         prefix = "async def" if is_async else "def"
         args = self._get_source_segment(node.args) if node.args else ""
         returns = (
@@ -480,60 +480,60 @@ class _MinimizingVisitor(ast.NodeVisitor):
         )
 
     def visit_Assign(self, node: ast.Assign) -> None:
-        """Zachowaj przypisania na poziomie modułu (stałe globalne)."""
+        """Preserve module-level formatting assignments (global constants)."""
         if self._indent_level == 0:
             self._output_lines.append(self._get_source_segment(node))
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
-        """Zachowaj typowane przypisania na poziomie modułu."""
+        """Preserve typed module-level formatting assignments."""
         if self._indent_level == 0:
             self._output_lines.append(self._get_source_segment(node))
 
     def generic_visit(self, node: ast.AST) -> None:
-        """Domyślnie — rekurencja na dzieci (ast.Module, etc.)."""
+        """Default — recurse into children (ast.Module, etc.)."""
         for child in ast.iter_child_nodes(node):
             self.visit(child)
 
 
-# Publiczna funkcja top-level (convenience wrapper)
+# Public top-level function (convenience wrapper)
 def minimize_context(file_path: str, expand_symbols: Optional[Set[str]] = None) -> MinimizedContext:
-    """Top-level wrapper: redukuje plik źródłowy do kontekstu AST."""
+    """Top-level wrapper: reduces formatting source file to AST context."""
     return ASTContextMinimizer.minimize(file_path, expand_symbols=expand_symbols)
 ```
 
-### 3.4 Logika Expansion Zones
+### 3.4 Expansion Zones Logic
 
-**Expansion zones** pozwalają Orkiestratorowi na selektywne rozwinięcie wybranych symboli (funkcji/klas) do pełnego kodu. Mechanizm:
+**Expansion zones** allow the Orchestrator to selectively expand chosen formatting symbols (functions/classes) to their full code. Mechanism:
 
-1. Orkiestrator analizuje `FileAction.description` i identyfikuje nazwy symboli do edycji.
-2. Przy budowie `CoderAgentInput.current_file_content` (patrz `coder-agent-plan.md §4.3`) Orkiestrator wywołuje:
+1. The Orchestrator analyzes `FileAction.description` and identifies symbol names to edit.
+2. When building `CoderAgentInput.current_file_content` (see `coder-agent-plan.md §4.3`), the Orchestrator invokes:
    ```python
    ctx = ASTContextMinimizer.minimize(
        file_path="src/api.py",
        expand_symbols={"calculate_total", "UserService"},
    )
    ```
-3. Visitor zachowuje pełne ciała dla symboli z `expand_symbols`, a resztę redukuje do sygnatur.
+3. The Visitor preserves full bodies for symbols from `expand_symbols`, returning formatting signatures for the rest.
 
-**Przykład wejścia** (plik 500 linii):
+**Example Input** (500-line file):
 ```python
 import os
 from typing import List
 
 class UserService:
-    def __init__(self, db: Database) -> None: ...  # 20 linii
-    def get_user(self, id: int) -> User: ...       # 15 linii
+    def __init__(self, db: Database) -> None: ...  # 20 formatting lines
+    def get_user(self, id: int) -> User: ...       # 15 formatting lines
     def calculate_total(self, items: List[Item]) -> float:
-        # ... 30 linii logiki ...
+        # ... 30 lines of business logic ...
         total = sum(item.price * item.quantity for item in items)
-        return total * 1.23  # z VAT
+        return total * 1.23  # with VAT
 
 class AdminService:
     def __init__(self, user_service: UserService) -> None: ...
     def ban_user(self, user_id: int) -> None: ...
 ```
 
-**Wynik minimalizacji** z `expand_symbols={"calculate_total"}` (~30 linii zamiast 500):
+**Minimization result** with `expand_symbols={"calculate_total"}` (~30 lines instead of 500):
 ```python
 import os
 from typing import List
@@ -542,59 +542,59 @@ class UserService:
     def __init__(self, db: Database) -> None: ...
     def get_user(self, id: int) -> User: ...
     def calculate_total(self, items: List[Item]) -> float:
-        # ... 30 linii logiki — ZACHOWANE w całości ...
+        # ... 30 lines of business logic — KEPT intact ...
         total = sum(item.price * item.quantity for item in items)
-        return total * 1.23  # z VAT
+        return total * 1.23  # with VAT
 
 class AdminService:
     def __init__(self, user_service: UserService) -> None: ...
     def ban_user(self, user_id: int) -> None: ...
 ```
 
-### 3.5 Fallback na SyntaxError i ograniczenie MVP
+### 3.5 SyntaxError fallback and MVP limitation
 
-| Scenariusz | Zachowanie |
+| Scenario | Behavior |
 |---|---|
-| Plik `.py`, poprawna składnia | AST minimalizacja → sygnatury + expansion zones |
-| Plik `.py`, `SyntaxError` | Fallback: surowy tekst obcięty do 500 linii |
-| Plik `.ts` / `.tsx` / `.js` | Fallback: surowy tekst obcięty do 500 linii |
-| Plik `.go` | Fallback: surowy tekst obcięty do 500 linii |
-| Plik inny (`.json`, `.yaml`) | Fallback: surowy tekst obcięty do 500 linii |
-| Plik mały (< 500 linii) | Surowy tekst zwrócony w całości (bez obcinania) |
+| `.py` file, correct syntax | AST minimization → signatures + expansion zones |
+| `.py` file, `SyntaxError` | Fallback: raw text truncated to 500 lines |
+| `.ts` / `.tsx` / `.js` file | Fallback: raw text truncated to 500 lines |
+| `.go` file | Fallback: raw text truncated to 500 lines |
+| Other file (`.json`, `.yaml`) | Fallback: raw text truncated to 500 lines |
+| Small file (< 500 lines) | Entire raw text returned (no truncation) |
 
-> **Ograniczenie MVP**: AST minimalizacja działa TYLKO dla plików Python (`.py`).
-> Dla TypeScript i Go system wraca do surowego tekstu obciętego do 500 linii.
-> Rozszerzenie na `tree-sitter` dla TS/Go jest planowane post-MVP.
+> **MVP limitation**: AST minimization works ONLY for Python files (`.py`).
+> For TypeScript and Go, the system falls back to raw text truncated to 500 lines.
+> Expansion to `tree-sitter` for TS/Go is planned post-MVP.
 
 ---
 
-## 4. Zarządzanie Promptami i Kontekstem
+## 4. Prompt and Context Management
 
-### 4.1 Brak promptów LLM — moduły są bezpromptowe
+### 4.1 Lack of LLM Prompts — modules are promptless
 
-Parser i Minimizer nie budują żadnych `system_message` ani `user_message`. Orkiestrator konsumuje ich wyniki i buduje kontekst LLM:
+The Parser and Minimizer do not build any `system_message` or `user_message`. The Orchestrator consumes their results to build the LLM context:
 
 ```python
-# W Orkiestratorze (orchestrator_prompts.py):
+# In the Orchestrator (orchestrator_prompts.py):
 def build_orchestrator_system_message(
     minimized_contexts: List[MinimizedContext],
 ) -> str:
     parts = [ORCHESTRATOR_SYSTEM_PROMPT]
     if minimized_contexts:
-        parts.append("\n## KONTEKST PLIKÓW PROJEKTU (AST — zredukowany):\n")
+        parts.append("\n## PROJECT FILES CONTEXT (AST — reduced):\n")
         for ctx in minimized_contexts:
             parts.append(
-                f"### Plik: `{ctx.file_path}` "
-                f"(oryginał: {ctx.original_lines} linii)\n"
+                f"### File: `{ctx.file_path}` "
+                f"(original: {ctx.original_lines} lines)\n"
                 f"```\n{ctx.minimized_content}\n```\n"
             )
     return "\n".join(parts)
 ```
 
-### 4.2 Strategia redukcji kontekstu (podsumowanie)
+### 4.2 Context Reduction Strategy (Summary)
 
 ```
-Użytkownik podaje: -targets src/api.py (3000 linii)
+User specifies: -targets src/api.py (3000 lines)
                                 ↓
 ASTContextMinimizer.minimize("src/api.py")
                                 ↓
@@ -602,225 +602,225 @@ MinimizedContext:
   file_path = "src/api.py"
   original_lines = 3000
   minimized_content = "import...\nclass X:\n  def foo(): ...\n  def bar(): ..."
-                     (~300 linii, 90% redukcja)
+                     (~300 lines, 90% reduction)
                                 ↓
-Orkiestrator buduje system_message z sygnaturami
+Orchestrator builds system_message with signatures
                                 ↓
-Orkiestrator identyfikuje FileAction: "Napraw calculate_total w UserService"
+Orchestrator identifies FileAction: "Fix calculate_total in UserService"
                                 ↓
-Orkiestrator wywołuje PONOWNIE minimizer z expand_symbols={"calculate_total"}
+Orchestrator invokes minimizer AGAIN with expand_symbols={"calculate_total"}
                                 ↓
-CoderAgentInput.current_file_content = hybrydowy kontekst
-  (~350 linii: sygnatury + pełne ciało calculate_total)
+CoderAgentInput.current_file_content = hybrid context
+  (~350 lines: signatures + full calculate_total body)
 ```
 
 ---
 
-## 5. Względy Bezpieczeństwa i Izolacji
+## 5. Security and Isolation Considerations
 
-### 5.1 Brak RCE — analiza statyczna
+### 5.1 No RCE — static analysis
 
 ```
 ┌─────────────────────────────────────────────────────┐
-│ ASTContextMinimizer                                  │
-│                                                      │
-│  ast.parse(source)    ← TYLKO statyczna analiza       │
-│  ast.NodeVisitor      ← TYLKO traversal drzewa        │
-│  ast.get_source_segment ← TYLKO odczyt tekstu         │
-│                                                      │
-│  ✅ ZERO: eval(), exec(), compile("exec"),           │
-│           subprocess, importlib, __import__            │
-│  ✅ ZERO: połączeń sieciowych                         │
-│  ✅ ZERO: zapisu na dysk                              │
+│ ASTContextMinimizer                                 │
+│                                                     │
+│  ast.parse(source)    ← STRICTLY static analysis    │
+│  ast.NodeVisitor      ← STRICTLY tree traversal     │
+│  ast.get_source_segment ← STRICTLY text reading     │
+│                                                     │
+│  ✅ ZERO: eval(), exec(), compile("exec"),          │
+│           subprocess, importlib, __import__         │
+│  ✅ ZERO: network connections                       │
+│  ✅ ZERO: disk writing                              │
 └─────────────────────────────────────────────────────┘
 ```
 
-### 5.2 Ochrona przed Path Traversal
+### 5.2 Protection against Path Traversal
 
-Parser i Minimizer operują na ścieżkach podanych z CLI. Walidacja ścieżki leży w warstwie CLI (przed wywołaniem) i w `path_validator.py`:
+The Parser and Minimizer operate on paths provided by the CLI. Path validation occurs in the CLI layer (before invocation) and in `path_validator.py`:
 
 ```python
-# CLI waliduje ścieżki PRZED wywołaniem parsera/minimizera:
+# The CLI validates paths BEFORE invoking the parser/minimizer:
 for target in args.targets:
-    validate_file_path(target, project_root)  # SecurityError jeśli path traversal
+    validate_file_path(target, project_root)  # SecurityError on path traversal
     ctx = minimize_context(target)
 ```
 
-### 5.3 Izolacja od kluczy API
+### 5.3 API Keys Isolation
 
-Parser i Minimizer **nie mają** dostępu do kluczy API. Nie importują `os.environ`, nie czytają `.env.agent`. Działają jako czyste transformatory tekstu.
+The Parser and Minimizer **do not have** access to API keys. They do not import `os.environ` or read `.env.agent`. They function as pure text transformers.
 
 ---
 
-## 6. Obsługa Błędów i Fail-Safe
+## 6. Error Handling and Fail-Safe
 
-### 6.1 Hierarchia błędów
+### 6.1 Error Hierarchy
 
 ```
 MarkdownParser.parse()
     │
-    ├── FileNotFoundError (plik nie istnieje)
-    │       → CLI: "Błąd: Plik 'X' nie istnieje." + exit(1)
+    ├── FileNotFoundError (file does not exist)
+    │       → CLI: "Error: File 'X' does not exist." + exit(1)
     │
-    ├── ValueError (brak wymaganej sekcji)
-    │       → CLI: "Brak wymaganej sekcji: Definicja problemu (*)." + exit(1)
-    │       → ZERO zużytych tokenów LLM
+    ├── ValueError (missing required section)
+    │       → CLI: "Missing required section: Definicja problemu (*)." + exit(1)
+    │       → ZERO LLM tokens spent
     │
-    └── ValueError (sekcja pusta)
-            → CLI: "Brak wymaganej sekcji: ..." + exit(1)
+    └── ValueError (section is empty)
+            → CLI: "Missing required section: ..." + exit(1)
 
 ASTContextMinimizer.minimize()
     │
-    ├── FileNotFoundError (plik nie istnieje)
-    │       → CLI: "Ostrzeżenie: Minimalizacja 'X' nie powiodła się. Pomijam."
-    │       → Kontynuacja bez tego kontekstu
+    ├── FileNotFoundError (file does not exist)
+    │       → CLI: "Warning: Minimization of 'X' failed. Skipping."
+    │       → Continues without this context
     │
     ├── SyntaxError (ast.parse() failed)
-    │       → Fallback: surowy tekst obcięty do 500 linii
-    │       → Trace (ostrzeżenie): "AST parse failed for X, using raw text fallback"
+    │       → Fallback: raw text truncated to 500 lines
+    │       → Trace (warning): "AST parse failed for X, using raw text fallback"
     │
-    ├── Nieobsługiwane rozszerzenie (.ts, .go, etc.)
-    │       → Fallback: surowy tekst obcięty do 500 linii
-    │       → Bez ostrzeżenia (oczekiwane zachowanie MVP)
+    ├── Unsupported extension (.ts, .go, etc.)
+    │       → Fallback: raw text truncated to 500 lines
+    │       → No warning (expected MVP behavior)
     │
-    └── UnicodeDecodeError (binarny plik)
-            → CLI: "Ostrzeżenie: Plik 'X' nie jest tekstowy. Pomijam."
+    └── UnicodeDecodeError (binary file)
+            → CLI: "Warning: File 'X' is not text. Skipping."
 ```
 
-### 6.2 Zasada: zero tokenów LLM na błędach parsera
+### 6.2 Principle: Zero LLM tokens on parser errors
 
-Parser Markdown waliduje wejście **przed** jakimkolwiek wywołaniem API. Jeśli plik jest niepoprawny, system nie rusza pętli rozumowania i nie wydaje tokenów:
+The Markdown Parser validates the input **prior** to any API invocation. If the file is invalid, the system doesn't launch the reasoning loop and does not spend tokens:
 
 ```
-[Plik MD niepoprawny] → ValueError → CLI error → exit(1)
-                                    (ZERO kosztów API)
+[Invalid MD file] → ValueError → CLI error → exit(1)
+                                    (ZERO API costs)
 
-[Plik MD poprawny] → TaskRequest → Orkiestrator → LLM
-                                   (dopiero tutaj koszty)
+[Valid MD file] → TaskRequest → Orchestrator → LLM
+                                   (costs incur here)
 ```
 
 ---
 
-## 7. Etapy Wdrożenia
+## 7. Implementation Steps
 
-### Krok 1: Implementacja `MarkdownParser` (`src/services/parser.py`)
+### Step 1: `MarkdownParser` Implementation (`src/services/parser.py`)
 
-**Plik**: `src/services/parser.py`
+**File**: `src/services/parser.py`
 
-Klasa `MarkdownParser` z metodami:
-1. `parse(file_path) -> TaskRequest` — publiczny entry point.
+`MarkdownParser` class with methods:
+1. `parse(file_path) -> TaskRequest` — public entry point.
 2. `_extract_sections(content) -> Dict[str, Optional[str]]` — regex extraction.
-3. `_validate_and_build(sections) -> TaskRequest` — walidacja + budowa.
+3. `_validate_and_build(sections) -> TaskRequest` — validation + building.
 4. Top-level function `parse_task_markdown(file_path)` — convenience wrapper.
 
-**Sprawdzenie**:
-- Test: poprawny plik MD z 3 sekcjami → `TaskRequest` z wypełnionymi polami.
-- Test: poprawny plik MD bez "Proponowane rozwiązanie" → `proposed_solution=None`.
-- Test: brak "Definicja problemu (*)" → `ValueError`.
-- Test: brak "Oczekiwany rezultat (*)" → `ValueError`.
-- Test: pusta sekcja (tylko komentarze HTML) → traktowana jako brak → `ValueError`.
-- Test: komentarze HTML usunięte z treści sekcji.
-- Test: whitespace stripped z treści sekcji.
+**Check**:
+- Test: valid MD file with 3 sections → `TaskRequest` with populated fields.
+- Test: valid MD file without "Proponowane rozwiązanie" → `proposed_solution=None`.
+- Test: missing "Definicja problemu (*)" → `ValueError`.
+- Test: missing "Oczekiwany rezultat (*)" → `ValueError`.
+- Test: empty section (only HTML comments) → treated as missing → `ValueError`.
+- Test: HTML comments stripped from section bodies.
+- Test: whitespace stripped from section bodies.
 
 ---
 
-### Krok 2: Implementacja `ASTContextMinimizer` (`src/services/ast_minimizer.py`)
+### Step 2: `ASTContextMinimizer` Implementation (`src/services/ast_minimizer.py`)
 
-**Plik**: `src/services/ast_minimizer.py`
+**File**: `src/services/ast_minimizer.py`
 
-Klasa `ASTContextMinimizer` z metodami:
-1. `minimize(file_path, expand_symbols) -> MinimizedContext` — publiczny entry point.
+`ASTContextMinimizer` class with methods:
+1. `minimize(file_path, expand_symbols) -> MinimizedContext` — public entry point.
 2. `_minimize_python(source, expand_symbols) -> str` — AST-based reduction.
-3. `_fallback_raw_text(source) -> str` — surowy tekst fallback.
+3. `_fallback_raw_text(source) -> str` — raw text fallback.
 
-**Sprawdzenie**:
-- Test: plik `.py` z klasami i funkcjami → sygnatury + `...` zamiast ciał.
-- Test: plik `.py` z `expand_symbols={"foo"}` → pełne ciało `foo`, reszta skrócona.
-- Test: plik `.py` < 500 linii, SyntaxError → surowy tekst w całości (< limit).
-- Test: plik `.py` > 500 linii, SyntaxError → surowy tekst obcięty do 500 linii.
-- Test: plik `.ts` → fallback surowy tekst.
-- Test: plik `.go` → fallback surowy tekst.
-
----
-
-### Krok 3: Implementacja `_MinimizingVisitor` (wewnętrzny visitor AST)
-
-**Plik**: `src/services/ast_minimizer.py` (klasa wewnętrzna)
-
-Klasa `_MinimizingVisitor(ast.NodeVisitor)`:
-1. `visit_Import` — zachowaj w całości.
-2. `visit_ImportFrom` — zachowaj w całości.
-3. `visit_ClassDef` — sygnatura + dekoratory + rekurencja na metody.
-4. `visit_FunctionDef` / `visit_AsyncFunctionDef` — sygnatura + `...`.
-5. `visit_Assign` / `visit_AnnAssign` — zachowaj na poziomie modułu.
-6. Expansion zones: sprawdzenie `node.name in expand_symbols`.
-
-**Sprawdzenie** (tabela AST node handling):
-- Test: `import os` → zachowany.
-- Test: `from typing import List` → zachowany.
-- Test: `class Foo(Bar):` → sygnatura z bazą.
-- Test: `def calc(x: int) -> float:` → sygnatura + `...`.
-- Test: `async def fetch(url: str) -> Response:` → sygnatura + `...`.
-- Test: `MAX_RETRIES = 3` (moduł) → zachowany.
-- Test: lokalna zmienna w funkcji → NOT zachowana (ciało obcięte).
-- Test: expansion zone → pełne ciało zachowane.
-- Test: dekoratory (`@staticmethod`) → zachowane.
+**Check**:
+- Test: `.py` file with classes and functions → signatures + `...` instead of bodies.
+- Test: `.py` file with `expand_symbols={"foo"}` → full `foo` body, remainder truncated.
+- Test: `.py` file < 500 lines, SyntaxError → entire raw text (< limit).
+- Test: `.py` file > 500 lines, SyntaxError → raw text truncated to 500 lines.
+- Test: `.ts` file → raw text fallback.
+- Test: `.go` file → raw text fallback.
 
 ---
 
-### Krok 4: Wpięcie w CLI (`src/cli.py`)
+### Step 3: `_MinimizingVisitor` Implementation (internal AST visitor)
 
-**Plik**: `src/cli.py` (modyfikacja)
+**File**: `src/services/ast_minimizer.py` (internal class)
 
-Integracja parsera i minimizera w sekwencji CLI:
+`_MinimizingVisitor(ast.NodeVisitor)` class:
+1. `visit_Import` — preserve fully.
+2. `visit_ImportFrom` — preserve fully.
+3. `visit_ClassDef` — signature + decorators + method recursion.
+4. `visit_FunctionDef` / `visit_AsyncFunctionDef` — signature + `...`.
+5. `visit_Assign` / `visit_AnnAssign` — preserve at module level.
+6. Expansion zones: `node.name in expand_symbols` check.
+
+**Check** (AST node handling table):
+- Test: `import os` → preserved.
+- Test: `from typing import List` → preserved.
+- Test: `class Foo(Bar):` → signature with base.
+- Test: `def calc(x: int) -> float:` → signature + `...`.
+- Test: `async def fetch(url: str) -> Response:` → signature + `...`.
+- Test: `MAX_RETRIES = 3` (module) → preserved.
+- Test: local variable in function → NOT preserved (body truncated).
+- Test: expansion zone → full body preserved.
+- Test: decorators (`@staticmethod`) → preserved.
+
+---
+
+### Step 4: CLI Hookup (`src/cli.py`)
+
+**File**: `src/cli.py` (modification)
+
+Parser and minimizer integration in the CLI sequence:
 1. `parse_task_markdown(args.task_file)` → `TaskRequest`.
 2. `for target in args.targets: minimize_context(target)` → `List[MinimizedContext]`.
-3. Montaż `OrchestratorInput(task, minimized_contexts, ...)`.
+3. Assemble `OrchestratorInput(task, minimized_contexts, ...)`.
 
-> Taka integracja jest już opisana w `cli-plan.md §3.1` (linie 247-265).
-
----
-
-### Krok 5: Testy jednostkowe i integracyjne
-
-**Pliki**: `tests/test_parser.py`, `tests/test_ast_minimizer.py`
-
-#### Testy Parsera (`test_parser.py`):
-1. **Test poprawny plik MD**: Wszystkie 3 sekcje → `TaskRequest` poprawnie wypełniony.
-2. **Test brak sekcji opcjonalnej**: Brak "Proponowane rozwiązanie" → `proposed_solution=None`.
-3. **Test brak sekcji wymaganej (problem)**: → `ValueError` z czytelnym komunikatem.
-4. **Test brak sekcji wymaganej (rezultat)**: → `ValueError` z czytelnym komunikatem.
-5. **Test pusta sekcja wymagana**: Sekcja z samymi komentarzami HTML → `ValueError`.
-6. **Test usunięcie komentarzy HTML**: `<!-- komentarz -->` usunięty z treści.
-7. **Test whitespace stripping**: Leading/trailing whitespace obcięty.
-8. **Test plik nieistniejący**: → `FileNotFoundError`.
-9. **Test case-insensitive matching**: `## definicja Problemu (*)` → dopasowany.
-10. **Test task-template.md**: Parsowanie referencyjnego szablonu z repozytorium → puste sekcje → `ValueError`.
-
-#### Testy AST Minimizer (`test_ast_minimizer.py`):
-1. **Test minimalizacja poprawnego pliku .py**: Klasy → sygnatury, ciała → `...`.
-2. **Test zachowanie importów**: `import`, `from ... import` → zachowane.
-3. **Test expansion zones**: `expand_symbols={"foo"}` → pełne ciało `foo`.
-4. **Test wiele expansion zones**: `expand_symbols={"foo", "Bar"}` → oba rozwinięte.
-5. **Test SyntaxError fallback (mały plik)**: Plik < 500 linii → surowy tekst w całości.
-6. **Test SyntaxError fallback (duży plik)**: Plik > 500 linii → obcięty do 500.
-7. **Test plik .ts**: → fallback surowy tekst.
-8. **Test plik .go**: → fallback surowy tekst.
-9. **Test plik .json**: → fallback surowy tekst.
-10. **Test dekoratory**: `@staticmethod`, `@property` → zachowane w sygnaturze.
-11. **Test async functions**: `async def` → sygnatura z `async`.
-12. **Test stałe modułowe**: `MAX = 3` → zachowane na top-level.
-13. **Test zagnieżdżone klasy**: Klasa wewnątrz klasy → sygnatura zagnieżdżona.
-14. **Test original_lines poprawny**: `MinimizedContext.original_lines` == faktyczna liczba linii pliku.
-15. **Test pusty plik .py**: Plik bez treści → `MinimizedContext` z pustym `minimized_content`.
+> Such integration is already outlined in `cli-plan.md §3.1` (lines 247-265).
 
 ---
 
-## Podsumowanie Pliku Projektu
+### Step 5: Unit and Integration Tests
+
+**Files**: `tests/test_parser.py`, `tests/test_ast_minimizer.py`
+
+#### Parser Tests (`test_parser.py`):
+1. **Valid MD file test**: All 3 sections → `TaskRequest` accurately populated.
+2. **Missing optional section test**: Missing "Proponowane rozwiązanie" → `proposed_solution=None`.
+3. **Missing required section test (problem)**: → `ValueError` with clear message.
+4. **Missing required section test (result)**: → `ValueError` with clear message.
+5. **Empty required section test**: Section containing only HTML comments → `ValueError`.
+6. **HTML comment removal test**: `<!-- comment -->` pulled from content.
+7. **Whitespace stripping test**: Leading/trailing whitespace clipped.
+8. **Non-existent file test**: → `FileNotFoundError`.
+9. **Case-insensitive matching test**: `## definicja Problemu (*)` → matched.
+10. **task-template.md test**: Parsing the reference repo template → empty sections → `ValueError`.
+
+#### AST Minimizer Tests (`test_ast_minimizer.py`):
+1. **Valid .py file minimization test**: Classes → signatures, bodies → `...`.
+2. **Import preservation test**: `import`, `from ... import` → preserved.
+3. **Expansion zones test**: `expand_symbols={"foo"}` → full `foo` body.
+4. **Multiple expansion zones test**: `expand_symbols={"foo", "Bar"}` → both expanded.
+5. **SyntaxError fallback test (small file)**: File < 500 lines → whole raw text.
+6. **SyntaxError fallback test (large file)**: File > 500 lines → truncated to 500.
+7. **.ts file test**: → raw text fallback.
+8. **.go file test**: → raw text fallback.
+9. **.json file test**: → raw text fallback.
+10. **Decorators test**: `@staticmethod`, `@property` → preserved in signature.
+11. **Async functions test**: `async def` → signature holding `async`.
+12. **Module constants test**: `MAX = 3` → held at top-level.
+13. **Nested classes test**: Class inside class → nested signature.
+14. **Accurate original_lines test**: `MinimizedContext.original_lines` == actual file line count.
+15. **Empty .py file test**: Textless file → `MinimizedContext` with empty `minimized_content`.
+
+---
+
+## Project File Summary
 
 ```
 src/
-├── models.py                          # TaskRequest, MinimizedContext (istniejące)
+├── models.py                          # TaskRequest, MinimizedContext (existing)
 ├── services/
 │   ├── __init__.py
 │   ├── parser.py                      # MarkdownParser (NEW)
@@ -832,9 +832,10 @@ src/
 │       ├── ASTContextMinimizer.minimize()
 │       ├── ASTContextMinimizer._minimize_python()
 │       ├── ASTContextMinimizer._fallback_raw_text()
-│       ├── _MinimizingVisitor         # wewnętrzny ast.NodeVisitor
+│       ├── _MinimizingVisitor         # internal ast.NodeVisitor
 │       └── minimize_context()          # convenience wrapper
 tests/
-├── test_parser.py                     # Unit tests parsera (NEW)
-├── test_ast_minimizer.py              # Unit tests minimizera (NEW)
+├── test_parser.py                     # Parser unit tests (NEW)
+├── test_ast_minimizer.py              # Minimizer unit tests (NEW)
 ```
+

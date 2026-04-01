@@ -11,9 +11,9 @@ T = TypeVar("T", bound=BaseModel)
 
 class MockLLMService(LLMServiceInterface):
     """
-    Mockowana implementacja LLM Service wykorzystująca TestModel z biblioteki Pydantic AI.
-    Służy do testów jednostkowych i bezpiecznych sprawdzianów pętli agentów (Dry-Run).
-    Zabezpiecza przed wykonaniem fizycznych płatnych strzałów po sieci.
+    Mocked LLM Service implementation using TestModel from the Pydantic AI library.
+    Used for unit testing and safe agent loops execution (Dry-Run).
+    Protects against physical paid network requests.
     """
 
     def __init__(
@@ -23,8 +23,8 @@ class MockLLMService(LLMServiceInterface):
     ) -> None:
         self.config = config or LLMConfig()
         
-        # TestModel symuluje odpowiedzi LLM, można wstrzykiwać specyficzne zachowania,
-        # jednak dla mocnej zależności typu z result_type użyjemy ręcznego bypassu
+        # TestModel simulates LLM responses, custom behaviors can be injected,
+        # but for strong type dependency with result_type we will use manual bypass
         self.model = TestModel()
         self.custom_result = custom_result
 
@@ -36,13 +36,13 @@ class MockLLMService(LLMServiceInterface):
         **kwargs: Any
     ) -> T:
         """
-        Zwraca odpowiedź bez udziału zewnętrznej sieci. Jeśli ustawiono custom_result, 
-        od razu go serwuje. Jeśli nie, puszcza przez TestModel frameworku z pydantic_ai
-        żeby zweryfikować generacje pustego schematu.
+        Returns response without external network access. If custom_result is set, 
+        serves it immediately. Otherwise, delegates to pydantic_ai's TestModel
+        to verify generating an empty schema.
         """
         
         if self.custom_result and isinstance(self.custom_result, schema_cls):
-            # Ręczne odcięcie dla kontrolowanego powoływania ustrukturyzowanych mocków
+            # Manual bypass for controlled initialization of structured mocks
             return self.custom_result
 
         agent = Agent(
@@ -51,8 +51,8 @@ class MockLLMService(LLMServiceInterface):
             system_prompt=system_message or "Mock System"
         )
         
-        # Model z pydantic_ai (TestModel) domyślnie zwróci przykładowo uzupełniony 
-        # obiekt (puste stringi, liczby 0, itp) bazując na polu result_type=schema_cls
+        # Model from pydantic_ai (TestModel) by default returns an example populated
+        # object (empty strings, zeros, etc) based on the result_type=schema_cls field
         response = await agent.run(user_message)
         return response.data
 
@@ -63,12 +63,12 @@ class MockLLMService(LLMServiceInterface):
         **kwargs: Any
     ) -> AsyncGenerator[str, None]:
         """
-        Mockowane strumieniowanie bez sieci do testu interfejsu (UX/CLI).
+        Mocked streaming without network for interface testing (UX/CLI).
         """
-        chunks = ["MOCK: To ", "jest ", "potwierdzona ", "zmockowana ", "odpowiedź."]
+        chunks = ["MOCK: This ", "is ", "a confirmed ", "mocked ", "response."]
         for chunk in chunks:
             yield chunk
 
     def set_model(self, model_name: str) -> None:
-        """Aktualizacja nazwy w konfiguracji mocka (neutralne operacyjnie)."""
+        """Updates the name in mock config (operationally neutral)."""
         self.config.default_model = model_name

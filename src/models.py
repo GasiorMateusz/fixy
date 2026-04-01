@@ -6,81 +6,81 @@ from pydantic import BaseModel, Field, ConfigDict
 
 class LLMConfig(BaseModel):
     """
-    Model opsiujący konfigurację wdrożeniową usługi LLM Service.
-    Definiuje parametry budżetu dla pętli, temperaturę oraz domyślne nazewnictwa dla providerów (OpenRouter/Gemini).
-    Pole 'task_budget_retries' liczy wyłącznie iteracje pętli Coder→Gatekeeper (biznesowe retry).
-    Timeouty OEM i retry sieciowe HTTP mają własne, niezależne limity w ExecutionConfig.
+    Model describing the deployment configuration of the LLM Service.
+    Defines loop budget parameters, temperature, and default naming for providers (OpenRouter/Gemini).
+    The 'task_budget_retries' field counts ONLY the Coder→Gatekeeper loop iterations (business retries).
+    OEM timeouts and HTTP network retries have their own independent limits in ExecutionConfig.
     """
     model_config = ConfigDict(populate_by_name=True)
 
-    default_model: str = Field(default="google/gemini-2.5-pro", description="Domyślny identyfikator modelu dla API (Gemini via OpenRouter). Nadpisywany przez OrchestratorConfig per etap.")
-    temperature: float = Field(default=0.2, ge=0.0, le=1.0, description="Niska temperatura minimalizująca kreatywne halucynacje w kodzie.")
-    max_tokens: int = Field(default=4096, gt=0, description="Zgłoszony globalny limit generowanych tokenów chroniąc api fund.")
-    task_budget_retries: int = Field(default=3, ge=1, description="Maksymalny budżet ponownych prób pętli Coder→Gatekeeper (Fail-Safe limit). NIE obejmuje timeoutów OEM ani retry sieciowych.")
+    default_model: str = Field(default="google/gemini-2.5-pro", description="Default API model identifier (Gemini via OpenRouter). Overridden by OrchestratorConfig per stage.")
+    temperature: float = Field(default=0.2, ge=0.0, le=1.0, description="Low temperature minimizing creative hallucinations in code.")
+    max_tokens: int = Field(default=4096, gt=0, description="Reported global limit of generated tokens protecting API fund.")
+    task_budget_retries: int = Field(default=3, ge=1, description="Maximum budget for Coder→Gatekeeper loop retries (Fail-Safe limit). DOES NOT include OEM timeouts or network retries.")
 
 
 class ExecutionConfig(BaseModel):
     """
-    Konfiguracja parametrów operacyjnych Offline Execution Managera (OEM).
-    Oddzielona od LLMConfig — dotyczy wyłącznie egzekucji poleceń systemowych, nie wywołań LLM.
+    Configuration of operating parameters for Offline Execution Manager (OEM).
+    Separated from LLMConfig — concerns only system command executions, not LLM calls.
     """
     model_config = ConfigDict(populate_by_name=True)
 
-    subprocess_timeout_seconds: float = Field(default=20.0, gt=0, description="Twardy limit czasowy (kill-switch) dla pojedynczego polecenia subprocess w sekundach.")
-    env_file_path: str = Field(default=".env.agent", description="Ścieżka do pliku konfiguracji środowiskowej dla sandboxu.")
-    allowed_formatters: List[str] = Field(default=["black", "prettier"], description="Lista dozwolonych formatterów kodu uruchamianych przez OEM.")
-    http_max_retries: int = Field(default=3, ge=0, description="Maksymalna liczba ponownych prób dla wywołań HTTP do LLM provider (niezależna od task_budget_retries).")
+    subprocess_timeout_seconds: float = Field(default=20.0, gt=0, description="Hard timeout limit (kill-switch) for a single subprocess command in seconds.")
+    env_file_path: str = Field(default=".env.agent", description="Path to the environment configuration file for the sandbox.")
+    allowed_formatters: List[str] = Field(default=["black", "prettier"], description="List of allowed code formatters run by OEM.")
+    http_max_retries: int = Field(default=3, ge=0, description="Maximum number of retries for HTTP calls to LLM provider (independent of task_budget_retries).")
 
 
 class CommandExecutionResult(BaseModel):
     """
-    Wynik hermetycznego uruchomienia polecenia systemowego przez OEM.
-    Używany jako wejście do walidacji Bramkarza i śledzenia wyników subprocess.
+    Result of hermetic execution of a system command by OEM.
+    Used as input to Gatekeeper validation and Subprocess trace tracking.
     """
-    exit_code: int = Field(..., description="Kod wyjścia procesu (0 = sukces).")
-    stdout: str = Field(default="", description="Standardowe wyjście procesu.")
-    stderr: str = Field(default="", description="Standardowe wyjście błędów procesu.")
-    execution_time_seconds: float = Field(..., ge=0, description="Czas wykonania polecenia w sekundach.")
+    exit_code: int = Field(..., description="Process exit code (0 = success).")
+    stdout: str = Field(default="", description="Process standard output.")
+    stderr: str = Field(default="", description="Process standard error.")
+    execution_time_seconds: float = Field(..., ge=0, description="Command execution time in seconds.")
     timeout_triggered: bool = Field(
         default=False,
-        description="True jeśli Fail-Safe kill-switch przerwał proces po przekroczeniu limitu czasu."
+        description="True if the Fail-Safe kill-switch interrupted the process after exceeding the time limit."
     )
 
 
 class WriteAndFormatResult(BaseModel):
     """
-    Wynik operacji zapisu pliku i formatowania przez OEM.
-    Łączy sformatowaną treść pliku z wynikiem subprocess formattera.
-    Rozwiązuje niejednoznaczność zwracanego typu z OEM.write_and_format().
+    Result of a file write and format operation by OEM.
+    Combines the formatted file content with the result of the formatter subprocess.
+    Resolves the return type ambiguity of OEM.write_and_format().
     """
-    formatted_content: str = Field(..., description="Treść pliku PO przetworzeniu przez formatter (Black/Prettier).")
+    formatted_content: str = Field(..., description="File content AFTER processing by a formatter (Black/Prettier).")
     formatter_result: CommandExecutionResult = Field(
-        ..., description="Wynik uruchomienia formattera jako subprocess (exit_code, stdout, stderr)."
+        ..., description="Formatter subprocess execution result (exit_code, stdout, stderr)."
     )
 
 
 class TaskRequest(BaseModel):
     """
-    Model reprezentujący parsowane i ustrukturyzowane zgłoszenie wprowadzane z pliku Markdown.
-    Używany przez głównego Orkiestratora jako wejście i rdzeń działania w architekturze.
+    Model representing the parsed and structured request input from the Markdown file.
+    Used by the main Orchestrator as input and core for execution in the architecture.
     """
-    problem_definition: str = Field(..., description="Dokładny opis defektu wprowadzony przez użytkownika w pliku ewaluacyjnym.")
-    proposed_solution: Optional[str] = Field(None, description="Sugestie dewelopera co do drogi naprawczej.")
-    expected_results: str = Field(..., description="Warunki, które muszą być spełnione do akceptacji testów błędu i zadania.")
+    problem_definition: str = Field(..., description="Exact description of the defect entered by the user in the evaluation file.")
+    proposed_solution: Optional[str] = Field(None, description="Developer suggestions for the remediation path.")
+    expected_results: str = Field(..., description="Conditions that must be met to accept the bug tests and the task.")
 
 
 class MinimizedContext(BaseModel):
     """
-    Zredukowany kontekst AST pliku docelowego, produkowany przez Context Minimizer.
-    Zawiera okrojoną wersję kodu (np. same sygnatury klas/funkcji) oszczędzającą tokeny LLM.
+    Reduced target file AST context, produced by the Context Minimizer.
+    Contains the truncated code version (e.g. only class/function signatures) saving LLM tokens.
     """
-    file_path: str = Field(..., description="Ścieżka do analizowanego pliku.")
-    original_lines: int = Field(..., gt=0, description="Oryginalna liczba linii pliku przed minimalizacją.")
-    minimized_content: str = Field(..., description="Kod obcięty za pomocą AST (np. same nagłówki metod i klas).")
+    file_path: str = Field(..., description="Path to the analyzed file.")
+    original_lines: int = Field(..., gt=0, description="Original file lines count before minimization.")
+    minimized_content: str = Field(..., description="AST truncated code (e.g. method and class headers only).")
 
 
 class ActionType(str, Enum):
-    """Decyzyjny typ modyfikacji pojedynczego pliku ułatwiający zadeklarowanie akcji agentowi naprawczemu."""
+    """Decision type for a single file modification directing the repair agent action."""
     MODIFY = "MODIFY"
     CREATE = "CREATE"
     DELETE = "DELETE"
@@ -88,51 +88,51 @@ class ActionType(str, Enum):
 
 class FileAction(BaseModel):
     """
-    Reprezentuje szczegółowe zlecenie dla agenta kodującego, uwzględniające typ, ścieżkę pliku środowiska
-    oraz dokładny opis zakresu akcji z wyjęciem halucynacji poza kontekst tego jednego pliku.
+    Represents a detailed task for the coding agent, taking into account type, environment file path
+    and an exact scope description avoiding hallucinations outside the context of this single file.
     """
-    action_type: ActionType = Field(..., description="Charakter zmian wykonywanych na tym pliku (Modify, Create, Delete).")
-    file_path: str = Field(..., description="Ścieżka do docelowego pliku (np. 'src/services/api.py').")
-    description: str = Field(..., description="Specyficzny opis, co ma w pliku zostać napisane/zmienione dla wyodrębnionego Sub-Agenta.")
+    action_type: ActionType = Field(..., description="Nature of changes to be performed on this file (Modify, Create, Delete).")
+    file_path: str = Field(..., description="Path to the target file (e.g., 'src/services/api.py').")
+    description: str = Field(..., description="Specific description of what needs to be written/changed inside the file for the dispatched Sub-Agent.")
 
 
 class OrchestratorEvaluation(BaseModel):
     """
-    Twardy format decyzyjny (strict schema) Orkiestratora na wejście dewelopera. 
-    Klasyfikuje prośbę lub domaga się interakcji by wymusić Human-in-the-loop (Klaryfikacja).
+    Strict schema Orchestrator's decision output in response to developer's input.
+    Classifies the request or prompts an interaction to enforce Human-in-the-loop (Clarification).
     """
-    is_actionable: bool = Field(..., description="Wybierz True, jeśli wejście udostępnia dostateczną precyzje by zacząć działanie środowiskowe.")
+    is_actionable: bool = Field(..., description="Select True if the input provides sufficient precision to start environmental actions.")
     clarification_question: Optional[str] = Field(
         None, 
-        description="Jezeli w 'is_actionable' wybrano False, umieść tu krótkie, konkretne pytanie do użytkownika w CLI o dookreślenie zadań."
+        description="If 'is_actionable' is False, place a concise, clear clarification question for the user in CLI here."
     )
     execution_plan: Optional[List[FileAction]] = Field(
         None, 
-        description="Gdy wymogi są jasne (True), podaj gotowy zestaw plików do obróbki (akcja bezinwazyjna dla nieruszanych skryptów).",
+        description="When requirements are clear (True), provide the ready file processing set (non-invasive action for untouched scripts).",
         min_length=1
     )
 
 
 class CodingAgentResult(BaseModel):
     """
-    Jednostkowy zwrot kodu wynikowy dla agenta kodującego (w trybie Strict Schema).
-    Budowa zapobiega "przyjaznym wiadomościom" od LLMa, generując surowy gotowy do wdrożenia blok testowy kodu lub nadpis pliku.
+    Unit code response output for the coding agent (in Strict Schema mode).
+    Struct prevents "friendly LLM conversations", returning raw ready-to-deploy test block/file overwrite code.
     """
-    file_path: str = Field(..., description="Identyfikator docelowej edycji rzutowany by podwiązać dane ze środowiskiem zapisu.")
-    file_content: str = Field(..., description="Całkowita, kompletna treść pliku lub ustrukturyzowanego wymaganego kodu przygotowana pod bezbłędny zapis IO.")
+    file_path: str = Field(..., description="Target edit identifier cast to tie data with the saving environmental step.")
+    file_content: str = Field(..., description="Total, complete file content or structured required code ready for flawless IO saving.")
 
 
 class GatekeeperReview(BaseModel):
     """
-    Wynik logiki modelu Bramkarza (Gatekeeper) decydującego o estetyce (Prettier/Black), 
-    poprawności kompilacji testów oraz powstrzymaniu ewentualnych halucynacji LLM.
+    Result of Gatekeeper logic model deciding on aesthetics (Prettier/Black),
+    test compilation correctness and holding back possible LLM hallucinations.
     """
-    is_approved: bool = Field(..., description="Oznacz True tylko jeśli kod de facto pomyślnie rozwiązuje zdanie z Wejścia i linterów bez ryzyka awarii.")
-    review_comments: str = Field(..., description="Szczegółowy opis błędów zebranych dla sub_agenta przy zwróceniu obiekcji, lub nota o sukcesie.")
+    is_approved: bool = Field(..., description="Mark True only if the codebase actually successfully solves the Task and passes linters without crash risks.")
+    review_comments: str = Field(..., description="Detailed description of errors collected for the sub_agent on objection return, or a note of success.")
 
 
 class ExecutionTraceLogStatus(str, Enum):
-    """Status pojedynczego powołanego procesu lub końca iteracyjnej pętli."""
+    """State of a single invoked process or the end of the iterative loop."""
     PENDING = "PENDING"
     CLARIFICATION_NEEDED = "CLARIFICATION_NEEDED"
     PLAN_APPROVED = "PLAN_APPROVED"
@@ -144,170 +144,170 @@ class ExecutionTraceLogStatus(str, Enum):
 
 class ExecutionTraceLog(BaseModel):
     """
-    Ostateczny dokument stanu wykonania i zdarzeń zbierający cały Execution Trace od zgłoszenia plikiem, 
-    przez interakcję 'human in the loop', aż do statystyk odrzuceń i podsumowania zablokowanego Brancha zapisanego offline.
+    Final execution and event state log document enclosing the whole Execution Trace from the input file request, 
+    through 'human in the loop' interaction, to the rejection stats and the locked branch offline save summary.
     """
-    original_task: TaskRequest = Field(..., description="Kopia danych źródłowych wniesionych w żądaniu do agenta.")
-    plan: Optional[List[FileAction]] = Field(None, description="Lista intencyjna kroków nadpisanych po Orkiestratorze.")
-    retries_used: int = Field(default=0, description="Globalny sumaryczny licznik ponowień pętli Coder→Gatekeeper across ALL FileActions. Może przekroczyć task_budget_retries gdy zadanie obejmuje wiele plików (każdy plik ma własny budżet).")
-    retries_per_file: Dict[str, int] = Field(default_factory=dict, description="Szczegółowy rozkład ponowień per plik (klucz: file_path, wartość: liczba retry). Uzupełnia retries_used o granularność.")
-    final_status: ExecutionTraceLogStatus = Field(default=ExecutionTraceLogStatus.PENDING, description="Globalnie rozpoznany los dla zapisanego na dysku powołanego raportu Git.")
-    trace_events_log: List[str] = Field(default_factory=list, description="Sukcesywny, uporządkowany rejestr śladu zdarzeń generowany w trakcie runtime agenta.")
+    original_task: TaskRequest = Field(..., description="Copy of the original requested data payload to the agent.")
+    plan: Optional[List[FileAction]] = Field(None, description="Intention list of steps overwritten after the Orchestrator.")
+    retries_used: int = Field(default=0, description="Global aggregate count of Coder→Gatekeeper loop retries across ALL FileActions. May exceed task_budget_retries if the task modifies multiple files (each file has its own budget).")
+    retries_per_file: Dict[str, int] = Field(default_factory=dict, description="Detailed breakdown of retries per file (key: file_path, value: retries). Enriches retries_used with granularity.")
+    final_status: ExecutionTraceLogStatus = Field(default=ExecutionTraceLogStatus.PENDING, description="Globally recognized outcome for the saved on disk requested Git branch.")
+    trace_events_log: List[str] = Field(default_factory=list, description="Consecutive, ordered execution trace log registry generated during the agent runtime.")
 
 
 # ---------------------------------------------------------------------------
-# Modele agregujące i DTOs wewnętrzne (cross-agent communication)
+# Aggregating models and internal DTOs (cross-agent communication)
 # ---------------------------------------------------------------------------
 
 
 class OrchestratorInput(BaseModel):
     """
-    Pełny payload inicjujący Orkiestratora.
-    Montowany przez CLI po zakończeniu parsowania i minimalizacji kontekstu.
+    Full initialization payload for the Orchestrator.
+    Assembled by the CLI after parsing and context minimization.
     """
     task: TaskRequest = Field(
-        ..., description="Sparsowany opis problemu z pliku Markdown."
+        ..., description="Parsed problem description from the Markdown file."
     )
     minimized_contexts: List[MinimizedContext] = Field(
         default_factory=list,
-        description="Lista zredukowanych kontekstów AST plików docelowych."
+        description="List of truncated AST contexts for the target files."
     )
     target_files: List[str] = Field(
         default_factory=list,
-        description="Lista ścieżek plików podanych explicite przez użytkownika (-targets)."
+        description="List of explicit file paths provided by the user (-targets)."
     )
     project_root: str = Field(
-        ..., description="Absolutna ścieżka do korzenia repozytorium projektu."
+        ..., description="Absolute path to the project repository root."
     )
     task_id: str = Field(
         default="",
         description=(
-            "Unikalny identyfikator zadania używany do nazwy brancha (fixy/task-<id>). "
-            "Generowany automatycznie przez Orkiestratora jeśli pusty."
+            "Unique task identifier used for the branch name (fixy/task-<id>). "
+            "Auto-generated by the Orchestrator if left empty."
         )
     )
 
 
 class OrchestratorConfig(BaseModel):
-    """Parametry operacyjne specyficzne dla modułu Orkiestratora."""
+    """Operational parameters specific to the Orchestrator module."""
     max_clarification_rounds: int = Field(
         default=3, ge=1,
-        description="Limit rund klaryfikacyjnych z użytkownikiem."
+        description="Limit on clarification rounds with the user."
     )
     planning_model: str = Field(
         default="google/gemini-2.5-pro",
-        description="Model LLM do planowania (analiza + budowa execution_plan)."
+        description="LLM model used for planning (analysis + execution_plan generation)."
     )
     gatekeeper_model: Optional[str] = Field(
         default="google/gemini-2.0-flash",
-        description="Opcjonalny tańszy model do review Bramkarza. None = użyj domyślnego."
+        description="Optional cheaper model for the Gatekeeper review. None = use default."
     )
 
 
 class ClarificationExchange(BaseModel):
-    """Pojedyncza wymiana klaryfikacyjna między systemem a użytkownikiem."""
-    question: str = Field(..., description="Pytanie wygenerowane przez Orkiestratora.")
-    user_answer: str = Field(..., description="Odpowiedź użytkownika z CLI.")
+    """A single clarification exchange between the system and the user."""
+    question: str = Field(..., description="Question generated by the Orchestrator.")
+    user_answer: str = Field(..., description="User's response from the CLI.")
 
 
 class CoderAgentInput(BaseModel):
     """
-    Payload wejściowy montowany przez Orkiestratora przed wywołaniem Coder Agenta.
-    Serializowany do JSON jako `user_message` w generate_structured_response.
+    Input payload assembled by the Orchestrator before invoking the Coder Agent.
+    Serialized into JSON as `user_message` in generate_structured_response.
     """
     task_context: TaskRequest = Field(
         ...,
-        description="Oryginalny opis problemu i oczekiwanych rezultatów z pliku Markdown."
+        description="Original problem description and expected results from the Markdown file."
     )
     file_action: FileAction = Field(
         ...,
-        description="Pojedyncza dyrektywa operacyjna: typ akcji, ścieżka pliku, opis zakresu."
+        description="A single operational directive: action type, file path, and scope description."
     )
     current_file_content: Optional[str] = Field(
         None,
         description=(
-            "Pełna treść docelowego pliku (MODIFY) lub None (CREATE). "
-            "Dla MODIFY — rozwinięty z MinimizedContext kontekst pliku do edycji."
+            "Full target file content (MODIFY) or None (CREATE). "
+            "For MODIFY — the expanded file context for editing based on MinimizedContext."
         )
     )
     gatekeeper_feedback: Optional[str] = Field(
         None,
         description=(
-            "Feedback z poprzedniej iteracji Gatekeepera (review_comments). "
-            "Obecny wyłącznie przy retry po odrzuceniu."
+            "Feedback from the previous Gatekeeper iteration (review_comments). "
+            "Present only on retries following rejection."
         )
     )
     retry_attempt: int = Field(
         default=0, ge=0,
-        description="Numer bieżącej próby (0 = pierwsza). Pomaga LLM skoncentrować się na poprawkach."
+        description="Current attempt counter (0 = first). Helps LLM to focus on rectifications."
     )
 
 
 class CoderTaskResult(BaseModel):
     """
-    Wynik pracy Coder Agenta obudowany metadanymi procesowymi
-    używanymi przez Orkiestratora do zarządzania pętlą.
+    The coding agent result wrapped in process metadata
+    used by the Orchestrator to manage the loop.
     """
     coding_result: CodingAgentResult = Field(
-        ..., description="Surowy wynik z Pydantic AI (file_path + file_content)."
+        ..., description="Raw output from Pydantic AI (file_path + file_content)."
     )
     formatter_applied: bool = Field(
-        default=False, description="Czy OEM zdążył zaaplikować formatter (Black/Prettier)."
+        default=False, description="Whether OEM managed to apply a formatter (Black/Prettier)."
     )
     formatted_file_content: Optional[str] = Field(
-        None, description="Treść pliku PO przetworzeniu przez formatter (jeśli zastosowany)."
+        None, description="File content AFTER formatter processing (if applied)."
     )
 
 
 class GatekeeperInput(BaseModel):
     """
-    Payload wejściowy montowany przez Orkiestratora przed wywołaniem Gatekeeper Agenta.
-    Serializowany do JSON jako `user_message` w generate_structured_response.
-    Zawiera wszystkie dane niezbędne do wydania werdyktu walidacyjnego.
+    Input payload assembled by the Orchestrator before invoking the Gatekeeper Agent.
+    Serialized into JSON as `user_message` in generate_structured_response.
+    Contains all data necessary to deliver the validation verdict.
     """
     task_context: TaskRequest = Field(
         ...,
-        description="Oryginalny opis problemu i oczekiwanych rezultatów — kotwica dla oceny adekwatności."
+        description="Original problem description and expected results — the anchor for judging the adequacy."
     )
     file_action: FileAction = Field(
         ...,
-        description="Dyrektywa Orkiestratora: typ operacji, ścieżka pliku, opis zakresu."
+        description="Orchestrator directive: operation type, file path, scope description."
     )
     produced_code: CodingAgentResult = Field(
         ...,
-        description="Wynik pracy Coder Agenta — pełna treść pliku wynikowego."
+        description="Coding Agent output — full target file content."
     )
     original_file_content: Optional[str] = Field(
         None,
         description=(
-            "Oryginalna treść pliku PRZED modyfikacjami Codera (dla MODIFY). "
-            "Pozwala Bramkarzowi porównać zmiany i wykryć inwazyjne edycje poza zakresem."
+            "Original file content BEFORE Coder's modifications (on MODIFY). "
+            "Allows the Gatekeeper to compare changes and detect invasive edits out of scope."
         )
     )
     test_execution_result: CommandExecutionResult = Field(
         ...,
-        description="Wynik uruchomienia testów przez OEM (exit_code, stdout, stderr, timeout)."
+        description="OEM test execution result (exit_code, stdout, stderr, timeout)."
     )
     formatter_output: Optional[CommandExecutionResult] = Field(
         None,
-        description="Wynik uruchomienia formattera (Black/Prettier) — informuje o problemach estetycznych."
+        description="Formatter execution result (Black/Prettier) — informing on aesthetic flaws."
     )
     diff_content: Optional[str] = Field(
         None,
-        description="Czysty diff pomiędzy stanem przed i po modyfikacjach (z Git Managera)."
+        description="Clean diff between states before and after modifications (from Git Manager)."
     )
     attempt_number: int = Field(
         default=1, ge=1,
-        description="Numer bieżącej próby (1-indexed). Informuje LLM o kontekście ponowienia."
+        description="Current attempt number (1-indexed). Informs LLM on the retry context."
     )
     max_attempts: int = Field(
         default=3, ge=1,
-        description="Maksymalna liczba prób — pomaga LLM ocenić krytyczność feedbacku."
+        description="Maximum attempts constraint — helps the LLM assess the critique's criticality."
     )
 
 
 class ValidationPhase(str, Enum):
-    """Identyfikator fazy walidacji deterministycznej Bramkarza."""
+    """Gatekeeper deterministic validation phase ID."""
     TESTS = "TESTS"
     FORMATTER = "FORMATTER"
     SYNTAX_CHECK = "SYNTAX_CHECK"
@@ -315,30 +315,30 @@ class ValidationPhase(str, Enum):
 
 class ValidationCheckResult(BaseModel):
     """
-    Wynik pojedynczej deterministycznej kontroli walidacyjnej (Faza 1 Bramkarza).
-    Używany wewnętrznie przez GatekeeperService do decyzji,
-    czy w ogóle wywoływać kosztowną Fazę 2 (LLM review).
+    Result of a single deterministic validation check (Gatekeeper Phase 1).
+    Used internally by the GatekeeperService to decide 
+    whether to invoke the expensive Phase 2 (LLM review) at all.
     """
     phase: ValidationPhase = Field(
-        ..., description="Identyfikator fazy, która wygenerowała ten wynik."
+        ..., description="ID of the phase that generated this result."
     )
     passed: bool = Field(
-        ..., description="Czy kontrola przeszła pomyślnie."
+        ..., description="Whether the check passed successfully."
     )
     details: str = Field(
-        default="", description="Szczegółowy opis wyniku — traceback, stderr, komunikat."
+        default="", description="Detailed check result — traceback, stderr, message."
     )
 
 
 class GitBranchConfig(BaseModel):
-    """Wynik operacji GitManager.create_branch(). Konsumowany przez Orkiestratora."""
+    """Result of GitManager.create_branch() operation. Consumed by the Orchestrator."""
     branch_name: str = Field(
-        ..., description="Nazwa brancha (np. 'fixy/task-001')."
+        ..., description="Branch name (e.g., 'fixy/task-001')."
     )
     base_branch: str = Field(
-        ..., description="Branch bazowy (np. 'main'), używany do git diff."
+        ..., description="Base branch (e.g., 'main'), used for git diff."
     )
     untracked_files: List[str] = Field(
         default_factory=list,
-        description="Lista nowo utworzonych plików (untracked) na branchu."
+        description="List of newly created files (untracked) on the branch."
     )

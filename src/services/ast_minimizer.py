@@ -5,18 +5,18 @@ from typing import Optional, Set
 from src.models import MinimizedContext
 
 
-# Limit linii dla fallback (raw text)
+# Line limit for fallback (raw text)
 _RAW_TEXT_FALLBACK_LINES = 500
 
-# Rozszerzenia obsługiwane przez AST (MVP: tylko Python)
+# Extensions supported by AST (MVP: Python only)
 _AST_SUPPORTED_EXTENSIONS = {".py"}
 
 
 class ASTContextMinimizer:
     """
-    Redukuje pliki źródłowe do sygnatur (klasy, funkcje, importy).
-    MVP: Obsługa AST tylko dla Pythona (.py).
-    Inne języki: fallback do surowego tekstu obciętego do N linii.
+    Reduces source files to signatures (classes, functions, imports).
+    MVP: AST support for Python only (.py).
+    Other languages: fallback to raw text truncated to N lines.
     """
 
     @staticmethod
@@ -26,23 +26,23 @@ class ASTContextMinimizer:
         expand_symbols: Optional[Set[str]] = None,
     ) -> MinimizedContext:
         """
-        Minimalizuje kontekst pliku źródłowego.
+        Minimizes the context of a source file.
 
         Args:
-            file_path: Ścieżka do pliku źródłowego.
-            expand_symbols: Opcjonalny zbiór nazw symboli (funkcji/klas)
-                            do pełnego rozwinięcia (expansion zones).
-                            Np. {"calculate_total", "UserService"}.
+            file_path: Path to the source file.
+            expand_symbols: Optional set of symbol names (functions/classes)
+                            to fully expand (expansion zones).
+                            E.g. {"calculate_total", "UserService"}.
 
         Returns:
-            MinimizedContext z okrojonym kodem.
+            MinimizedContext with truncated code.
 
         Raises:
-            FileNotFoundError: Plik nie istnieje.
+            FileNotFoundError: File does not exist.
         """
         path = Path(file_path)
         if not path.exists():
-            raise FileNotFoundError(f"Plik '{file_path}' nie istnieje.")
+            raise FileNotFoundError(f"File '{file_path}' does not exist.")
 
         raw_content = path.read_text(encoding="utf-8")
         original_lines = raw_content.count("\n") + 1
@@ -55,7 +55,7 @@ class ASTContextMinimizer:
                 expand_symbols=expand_symbols or set(),
             )
         else:
-            # Fallback dla nieobsługiwanych języków (TS, Go, etc.)
+            # Fallback for unsupported languages (TS, Go, etc.)
             minimized = ASTContextMinimizer._fallback_raw_text(raw_content)
 
         return MinimizedContext(
@@ -70,14 +70,14 @@ class ASTContextMinimizer:
         expand_symbols: Set[str],
     ) -> str:
         """
-        Używa ast.parse() + ast.NodeVisitor do redukcji kodu Python.
-        Zachowuje: sygnatury klas/funkcji, dekoratory, importy, stałe.
-        Obcina: ciała funkcji/metod (zastępuje '...'), docstringi (poza expansion zones).
+        Uses ast.parse() + ast.NodeVisitor to reduce Python code.
+        Preserves: class/function signatures, decorators, imports, constants.
+        Truncates: function/method bodies (replaces with '...'), docstrings (outside expansion zones).
         """
         try:
             tree = ast.parse(source)
         except SyntaxError:
-            # Fallback przy błędzie składni
+            # Fallback on syntax error
             return ASTContextMinimizer._fallback_raw_text(source)
 
         visitor = _MinimizingVisitor(
@@ -91,8 +91,8 @@ class ASTContextMinimizer:
     @staticmethod
     def _fallback_raw_text(source: str) -> str:
         """
-        Fallback: zwróć surowy tekst obcięty do _RAW_TEXT_FALLBACK_LINES linii.
-        Używany gdy AST nie jest obsługiwane (TS/Go) lub gdy ast.parse() rzuci SyntaxError.
+        Fallback: return raw text truncated to _RAW_TEXT_FALLBACK_LINES lines.
+        Used when AST is unsupported (TS/Go) or ast.parse() raises SyntaxError.
         """
         lines = source.splitlines()
         if len(lines) <= _RAW_TEXT_FALLBACK_LINES:
@@ -100,16 +100,16 @@ class ASTContextMinimizer:
 
         truncated = lines[:_RAW_TEXT_FALLBACK_LINES]
         truncated.append(
-            f"\n# ... (obcięto {len(lines) - _RAW_TEXT_FALLBACK_LINES} "
-            f"z {len(lines)} linii) ..."
+            f"\n# ... (truncated {len(lines) - _RAW_TEXT_FALLBACK_LINES} "
+            f"out of {len(lines)} lines) ..."
         )
         return "\n".join(truncated)
 
 
 class _MinimizingVisitor(ast.NodeVisitor):
     """
-    AST visitor redukujący drzewo Python do sygnatur.
-    Expansion zones: symbole z expand_symbols zachowują pełne ciała.
+    AST visitor that reduces a Python tree to signatures.
+    Expansion zones: symbols in expand_symbols retain full bodies.
     """
 
     def __init__(
@@ -126,7 +126,7 @@ class _MinimizingVisitor(ast.NodeVisitor):
         return "\n".join(self._output_lines)
 
     def _get_source_segment(self, node: ast.AST) -> str:
-        """Pobiera oryginalne linie źródłowe dla węzła."""
+        """Gets original source lines for a node."""
         return ast.get_source_segment(
             "\n".join(self._source_lines), node
         ) or ""
@@ -143,18 +143,18 @@ class _MinimizingVisitor(ast.NodeVisitor):
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         indent = self._get_indent()
 
-        # Expansion zone — zachowaj pełne ciało
+        # Expansion zone — retain full body
         if node.name in self._expand_symbols:
             self._output_lines.append(self._get_source_segment(node))
             return
 
-        # Dekoratory
+        # Decorators
         for decorator in node.decorator_list:
             self._output_lines.append(
                 f"{indent}@{self._get_source_segment(decorator)}"
             )
 
-        # Sygnatura klasy
+        # Class signature
         bases = ", ".join(
             self._get_source_segment(b) for b in node.bases
         )
@@ -164,7 +164,7 @@ class _MinimizingVisitor(ast.NodeVisitor):
         class_line += ":"
         self._output_lines.append(class_line)
 
-        # Rekurencja na metody (z podwyższonym indentowaniem)
+        # Recursion on methods (with increased indentation)
         self._indent_level += 1
         for child in node.body:
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -188,18 +188,18 @@ class _MinimizingVisitor(ast.NodeVisitor):
     ) -> None:
         indent = self._get_indent()
 
-        # Expansion zone — zachowaj pełne ciało
+        # Expansion zone — retain full body
         if node.name in self._expand_symbols:
             self._output_lines.append(self._get_source_segment(node))
             return
 
-        # Dekoratory
+        # Decorators
         for decorator in node.decorator_list:
             self._output_lines.append(
                 f"{indent}@{self._get_source_segment(decorator)}"
             )
 
-        # Sygnatura
+        # Signature
         prefix = "async def" if is_async else "def"
         args = self._get_source_segment(node.args) if node.args else ""
         returns = (
@@ -212,21 +212,21 @@ class _MinimizingVisitor(ast.NodeVisitor):
         )
 
     def visit_Assign(self, node: ast.Assign) -> None:
-        """Zachowaj przypisania na poziomie modułu (stałe globalne)."""
+        """Retain module-level assignments (global constants)."""
         if self._indent_level == 0:
             self._output_lines.append(self._get_source_segment(node))
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
-        """Zachowaj typowane przypisania na poziomie modułu."""
+        """Retain typed assignments at the module level."""
         if self._indent_level == 0:
             self._output_lines.append(self._get_source_segment(node))
 
     def generic_visit(self, node: ast.AST) -> None:
-        """Domyślnie — rekurencja na dzieci (ast.Module, etc.)."""
+        """Default — recursion on children (ast.Module, etc.)."""
         for child in ast.iter_child_nodes(node):
             self.visit(child)
 
 
 def minimize_context(file_path: str, expand_symbols: Optional[Set[str]] = None) -> MinimizedContext:
-    """Top-level wrapper: redukuje plik źródłowy do kontekstu AST."""
+    """Top-level wrapper: reduces source file to AST context."""
     return ASTContextMinimizer.minimize(file_path, expand_symbols=expand_symbols)

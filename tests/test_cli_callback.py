@@ -12,7 +12,7 @@ from src.models import (
 
 @pytest.fixture
 def console() -> Console:
-    """Console renderujący do StringIO (bez rzeczywistego terminala)."""
+    """Console rendering to StringIO (without actual terminal)."""
     return Console(file=StringIO(), force_terminal=True)
 
 
@@ -30,17 +30,17 @@ def auto_callback(console: Console) -> RichCLICallback:
 
 @pytest.mark.asyncio
 async def test_display_plan_renders_table(callback: RichCLICallback):
-    """Plan wyświetla Rich Table z poprawnymi kolumnami."""
+    """Plan displays Rich Table with correct columns."""
     plan = [
         FileAction(
             action_type=ActionType.MODIFY,
             file_path="src/main.py",
-            description="Napraw import",
+            description="Fix import",
         ),
         FileAction(
             action_type=ActionType.CREATE,
             file_path="src/utils.py",
-            description="Nowy moduł pomocniczy",
+            description="New helper module",
         ),
     ]
     await callback.display_plan(plan)
@@ -55,35 +55,35 @@ async def test_display_plan_renders_table(callback: RichCLICallback):
 
 @pytest.mark.asyncio
 async def test_ask_approval_yes(callback: RichCLICallback):
-    """Odpowiedź 'y' → True."""
+    """Response 'y' → True."""
     with patch("src.cli_callback.asyncio.to_thread", new_callable=AsyncMock) as mock_thread:
         mock_thread.return_value = "y"
-        result = await callback.ask_approval("Zatwierdzić?")
+        result = await callback.ask_approval("Approve?")
     assert result is True
 
 
 @pytest.mark.asyncio
 async def test_ask_approval_empty_enter(callback: RichCLICallback):
-    """Pusty Enter → True (domyślne Yes)."""
+    """Empty Enter → True (default Yes)."""
     with patch("src.cli_callback.asyncio.to_thread", new_callable=AsyncMock) as mock_thread:
         mock_thread.return_value = ""
-        result = await callback.ask_approval("Zatwierdzić?")
+        result = await callback.ask_approval("Approve?")
     assert result is True
 
 
 @pytest.mark.asyncio
 async def test_ask_approval_no(callback: RichCLICallback):
-    """Odpowiedź 'n' → False."""
+    """Response 'n' → False."""
     with patch("src.cli_callback.asyncio.to_thread", new_callable=AsyncMock) as mock_thread:
         mock_thread.return_value = "n"
-        result = await callback.ask_approval("Zatwierdzić?")
+        result = await callback.ask_approval("Approve?")
     assert result is False
 
 
 @pytest.mark.asyncio
 async def test_ask_approval_auto_mode(auto_callback: RichCLICallback):
-    """Tryb --yes → zawsze True bez pytania."""
-    result = await auto_callback.ask_approval("Zatwierdzić?")
+    """--yes mode → always True without asking."""
+    result = await auto_callback.ask_approval("Approve?")
     assert result is True
 
 
@@ -91,17 +91,17 @@ async def test_ask_approval_auto_mode(auto_callback: RichCLICallback):
 
 @pytest.mark.asyncio
 async def test_ask_clarification_returns_input(callback: RichCLICallback):
-    """Zwraca odpowiedź użytkownika (stripped)."""
+    """Returns user response (stripped)."""
     with patch("src.cli_callback.asyncio.to_thread", new_callable=AsyncMock) as mock_thread:
         mock_thread.return_value = "  src/api.py  "
-        result = await callback.ask_clarification("Podaj ścieżkę pliku")
+        result = await callback.ask_clarification("Provide file path")
     assert result == "src/api.py"
 
 
 @pytest.mark.asyncio
 async def test_ask_clarification_auto_mode(auto_callback: RichCLICallback):
-    """Tryb --yes → pusty string."""
-    result = await auto_callback.ask_clarification("Podaj ścieżkę")
+    """--yes mode → empty string."""
+    result = await auto_callback.ask_clarification("Provide path")
     assert result == ""
 
 
@@ -109,7 +109,7 @@ async def test_ask_clarification_auto_mode(auto_callback: RichCLICallback):
 
 @pytest.mark.asyncio
 async def test_display_diff_renders_syntax(callback: RichCLICallback):
-    """Diff renderuje się z syntax highlighting (nie rzuca wyjątku)."""
+    """Diff renders with syntax highlighting (does not raise exception)."""
     diff = "--- a/src/main.py\n+++ b/src/main.py\n@@ -1,3 +1,3 @@\n-old\n+new\n same"
     await callback.display_diff(diff)
     output = callback._console.file.getvalue()
@@ -120,16 +120,16 @@ async def test_display_diff_renders_syntax(callback: RichCLICallback):
 
 @pytest.mark.asyncio
 async def test_display_trace_renders_status(callback: RichCLICallback):
-    """Trace wyświetla status i eventy."""
+    """Trace displays status and events."""
     trace = ExecutionTraceLog(
         original_task=TaskRequest(
-            problem_definition="Bug w API",
-            expected_results="Testy przechodzą",
+            problem_definition="Bug in API",
+            expected_results="Tests pass",
         ),
         final_status=ExecutionTraceLogStatus.SUCCESS,
         retries_used=1,
         trace_events_log=[
-            "[ORCHESTRATOR] Plan zatwierdzony.",
+            "[ORCHESTRATOR] Plan approved.",
             "[CODER] Attempt 1/3 for src/api.py (MODIFY)",
             "[GATEKEEPER] APPROVED: OK",
         ],
@@ -143,7 +143,7 @@ async def test_display_trace_renders_status(callback: RichCLICallback):
 
 @pytest.mark.asyncio
 async def test_display_error_renders_panel(callback: RichCLICallback):
-    """Błąd renderuje się w czerwonym panelu."""
-    await callback.display_error("Coś poszło nie tak")
+    """Error renders in a red panel."""
+    await callback.display_error("Something went wrong")
     output = callback._console.file.getvalue()
-    assert "Coś poszło nie tak" in output
+    assert "Something went wrong" in output

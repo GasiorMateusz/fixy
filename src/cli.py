@@ -24,7 +24,7 @@ from src.exceptions import (
 
 
 def build_argument_parser() -> argparse.ArgumentParser:
-    """Buduje parser argumentów CLI."""
+    """Builds the CLI arguments parser."""
     parser = argparse.ArgumentParser(
         prog="fixy",
         description="AI-powered bug fixer with human-in-the-loop.",
@@ -33,25 +33,25 @@ def build_argument_parser() -> argparse.ArgumentParser:
 
     run_parser = subparsers.add_parser(
         "run",
-        help="Uruchom fixy z plikiem zgłoszenia Markdown.",
+        help="Run fixy with a Markdown task file.",
     )
     run_parser.add_argument(
         "task_file",
         type=str,
-        help="Ścieżka do pliku .md ze zgłoszeniem zadania.",
+        help="Path to the .md task request file.",
     )
     run_parser.add_argument(
         "-targets",
         nargs="+",
         default=[],
         metavar="FILE",
-        help="Lista plików docelowych do analizy kontekstowej (opcjonalne).",
+        help="List of target files for contextual analysis (optional).",
     )
     run_parser.add_argument(
         "--yes",
         action="store_true",
         default=False,
-        help="Auto-approve wszystkich HITL (z ostrzeżeniem o ryzyku).",
+        help="Auto-approve all HITL actions (with risk warning).",
     )
 
     return parser
@@ -59,39 +59,39 @@ def build_argument_parser() -> argparse.ArgumentParser:
 
 async def async_main(args: argparse.Namespace) -> int:
     """
-    Główna funkcja asynchroniczna CLI.
-    Montuje zależności (DI), parsuje wejście, uruchamia Orkiestratora.
-    Zwraca exit code (0 = sukces, 1 = błąd).
+    Main asynchronous CLI function.
+    Assembles dependencies (DI), parses input, runs the Orchestrator.
+    Returns exit code (0 = success, 1 = error).
     """
     console = rich.console.Console(stderr=True)
 
-    # --- 1. Walidacja wejścia ---
+    # --- 1. Input validation ---
     task_file = Path(args.task_file)
     if not task_file.exists() or not task_file.is_file():
-        console.print(f"[red]Błąd:[/] Plik '{args.task_file}' nie istnieje.")
+        console.print(f"[red]Error:[/] File '{args.task_file}' does not exist.")
         return 1
 
     project_root = str(Path.cwd().resolve())
 
-    # --- 2. Ładowanie .env.agent ---
+    # --- 2. Loading .env.agent ---
     env_path = Path(project_root) / ".env.agent"
     if not env_path.exists():
         console.print(
-            f"[red]Błąd:[/] Plik '{env_path}' nie istnieje. "
-            "Utwórz go z kluczem OPENROUTER_API_KEY."
+            f"[red]Error:[/] File '{env_path}' does not exist. "
+            "Create it with the OPENROUTER_API_KEY."
         )
         return 1
-    # Nie importujemy os.environ autorytatywnie gdzie popadnie - dotenv robi to na starcie
+    # We don't import os.environ authoritatively blindly - dotenv does it on startup
     load_dotenv(dotenv_path=str(env_path), override=False)
 
-    # --- 3. Parsowanie Markdown → TaskRequest ---
+    # --- 3. Parsing Markdown → TaskRequest ---
     try:
         task_request = parse_task_markdown(str(task_file))
     except ValueError as e:
-        console.print(f"[red]Błąd parsowania pliku Markdown:[/] {e}")
+        console.print(f"[red]Markdown parsing error:[/] {e}")
         return 1
 
-    # --- 4. AST Minimalizacja kontekstu ---
+    # --- 4. AST Context minimization ---
     minimized_contexts = []
     for target in args.targets:
         target_path = Path(target)
@@ -101,11 +101,11 @@ async def async_main(args: argparse.Namespace) -> int:
                 minimized_contexts.append(ctx)
             except Exception as e:
                 console.print(
-                    f"[yellow]Ostrzeżenie:[/] Minimalizacja '{target}' "
-                    f"nie powiodła się: {e}. Pomijam."
+                    f"[yellow]Warning:[/] Minimization of '{target}' "
+                    f"failed: {e}. Skipping."
                 )
 
-    # --- 5. Montaż OrchestratorInput ---
+    # --- 5. Assembly of OrchestratorInput ---
     import uuid
     orchestrator_input = OrchestratorInput(
         task=task_request,
@@ -143,10 +143,10 @@ async def async_main(args: argparse.Namespace) -> int:
         auto_approve=args.yes,
     )
 
-    # --- 8. Uruchomienie Orkiestratora ---
+    # --- 8. Running Orchestrator ---
     trace = await orchestrator.run(orchestrator_input, cli_callback)
 
-    # --- 9. Finalne podsumowanie ---
+    # --- 9. Final summary ---
     await cli_callback.display_trace(trace)
 
     if trace.final_status.value == "SUCCESS":
@@ -155,7 +155,7 @@ async def async_main(args: argparse.Namespace) -> int:
 
 
 def main() -> None:
-    """Entry point CLI — synchroniczny wrapper nad async_main."""
+    """CLI Entry point — synchronous wrapper over async_main."""
     parser = build_argument_parser()
     args = parser.parse_args()
 
@@ -164,17 +164,17 @@ def main() -> None:
             exit_code = asyncio.run(async_main(args))
         except KeyboardInterrupt:
             rich.console.Console(stderr=True).print(
-                "\n[yellow]Przerwano przez użytkownika (Ctrl+C).[/]"
+                "\n[yellow]Interrupted by user (Ctrl+C).[/]"
             )
             exit_code = 130
         except FixyError as e:
             rich.console.Console(stderr=True).print(
-                f"[red]Błąd fixy:[/] {e}"
+                f"[red]Fixy error:[/] {e}"
             )
             exit_code = 1
         except Exception as e:
             rich.console.Console(stderr=True).print(
-                f"[red]Nieoczekiwany błąd:[/] {type(e).__name__}: {e}"
+                f"[red]Unexpected error:[/] {type(e).__name__}: {e}"
             )
             exit_code = 1
 

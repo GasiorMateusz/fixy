@@ -5,44 +5,44 @@ from typing import Optional, Dict
 from src.models import TaskRequest
 
 
-# Wzorce regex dla sekcji Markdown
+# Regex patterns for Markdown sections
 SECTION_PATTERNS: Dict[str, str] = {
-    "problem_definition": r"^##\s+Definicja problemu\s*\(\*\)\s*$",
-    "expected_results":   r"^##\s+Oczekiwany rezultat\s*\(\*\)\s*$",
-    "proposed_solution":  r"^##\s+Proponowane rozwiązanie\s*$",
+    "problem_definition": r"^##\s+Problem definition\s*\(\*\)\s*$",
+    "expected_results":   r"^##\s+Expected result\s*\(\*\)\s*$",
+    "proposed_solution":  r"^##\s+Proposed solution\s*$",
 }
 
-# Wzorzec komentarzy HTML do usunięcia
+# Pattern for HTML comments to remove
 HTML_COMMENT_PATTERN = re.compile(r"<!--.*?-->", re.DOTALL)
 
-# Wzorzec dowolnego nagłówka ## (separator sekcji)
+# Pattern for any ## header (section separator)
 NEXT_SECTION_PATTERN = re.compile(r"^##\s+", re.MULTILINE)
 
 
 class MarkdownParser:
     """
-    Deterministyczny parser plików Markdown ze zgłoszeniami fixy.
-    Wyciąga sekcje z formatu zdefiniowanego w task-template.md.
+    Deterministic Markdown file parser for fixy requests.
+    Extracts sections from the format defined in task-template.md.
     """
 
     @staticmethod
     def parse(file_path: str) -> TaskRequest:
         """
-        Parsuje plik Markdown i zwraca TaskRequest.
+        Parses a Markdown file and returns a TaskRequest.
 
         Args:
-            file_path: Ścieżka do pliku .md.
+            file_path: Path to the .md file.
 
         Returns:
-            TaskRequest z wyciągniętymi sekcjami.
+            TaskRequest with extracted sections.
 
         Raises:
-            ValueError: Brak wymaganej sekcji lub pusta sekcja.
-            FileNotFoundError: Plik nie istnieje.
+            ValueError: Missing required section or empty section.
+            FileNotFoundError: File does not exist.
         """
         path = Path(file_path)
         if not path.exists() or not path.is_file():
-            raise FileNotFoundError(f"Plik '{file_path}' nie istnieje.")
+            raise FileNotFoundError(f"File '{file_path}' does not exist.")
 
         raw_content = path.read_text(encoding="utf-8")
         sections = MarkdownParser._extract_sections(raw_content)
@@ -52,9 +52,9 @@ class MarkdownParser:
     @staticmethod
     def _extract_sections(content: str) -> Dict[str, Optional[str]]:
         """
-        Wyciąga treści sekcji na podstawie nagłówków.
-        Treść sekcji = tekst między ##-nagłówkiem a następnym ##-nagłówkiem (lub EOF).
-        Komentarze HTML są usuwane.
+        Extracts section contents based on headers.
+        Section content = text between ## header and the next ## header (or EOF).
+        HTML comments are removed.
         """
         result: Dict[str, Optional[str]] = {
             "problem_definition": None,
@@ -67,18 +67,18 @@ class MarkdownParser:
             if match is None:
                 continue
 
-            # Pobierz tekst po nagłówku aż do następnego ## lub EOF
+            # Get text after the header up to the next ## or EOF
             start_pos = match.end()
             rest = content[start_pos:]
 
-            # Znajdź następny nagłówek ##
+            # Find the next ## header
             next_section = NEXT_SECTION_PATTERN.search(rest)
             if next_section:
                 section_text = rest[:next_section.start()]
             else:
                 section_text = rest
 
-            # Wyczyść komentarze HTML i whitespace
+            # Clean HTML comments and whitespace
             cleaned = HTML_COMMENT_PATTERN.sub("", section_text).strip()
 
             if cleaned:
@@ -88,17 +88,17 @@ class MarkdownParser:
 
     @staticmethod
     def _validate_and_build(sections: Dict[str, Optional[str]]) -> TaskRequest:
-        """Waliduje wymagane sekcje i buduje TaskRequest."""
+        """Validates required sections and builds TaskRequest."""
         if sections["problem_definition"] is None:
             raise ValueError(
-                "Brak wymaganej sekcji: Definicja problemu (*).\n"
-                "Plik musi zawierać nagłówek '## Definicja problemu (*)' z odpowiednią treścią."
+                "Missing required section: Problem definition (*).\n"
+                "The file must contain the header '## Problem definition (*)' with appropriate content."
             )
 
         if sections["expected_results"] is None:
             raise ValueError(
-                "Brak wymaganej sekcji: Oczekiwany rezultat (*).\n"
-                "Plik musi zawierać nagłówek '## Oczekiwany rezultat (*)' z odpowiednią treścią."
+                "Missing required section: Expected result (*).\n"
+                "The file must contain the header '## Expected result (*)' with appropriate content."
             )
 
         return TaskRequest(
@@ -109,5 +109,5 @@ class MarkdownParser:
 
 
 def parse_task_markdown(file_path: str) -> TaskRequest:
-    """Top-level wrapper: parsuje plik Markdown do TaskRequest."""
+    """Top-level wrapper: parses Markdown file to TaskRequest."""
     return MarkdownParser.parse(file_path)

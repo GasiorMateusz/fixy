@@ -1,30 +1,30 @@
-# Implementation Plan: Sub-agent Kodujący (Coder Agent)
+# Implementation Plan: Coder Agent
 
 <analysis>
 
-## Analiza wstępna
+## Preliminary Analysis
 
-### 1. Rola w pętli rozumowania (Reasoning Loop)
-Coder Agent jest wyspecjalizowanym sub-agentem drugiego poziomu, wywoływanym wyłącznie przez Orkiestratora **po** zatwierdzeniu planu przez użytkownika (Human-in-the-loop, `OrchestratorEvaluation.is_actionable == True` + akceptacja CLI `Y`). Jego jedynym zadaniem jest:
-- Przyjęcie **pojedynczej** akcji `FileAction` delegowanej z zaakceptowanego planu (`execution_plan`).
-- Przyjęcie zminimalizowanego kontekstu AST docelowego pliku (pełna treść lub rozwinięte sygnatury funkcji/klasy do edycji).
-- Wygenerowanie **kompletnej treści pliku** wynikowego (`CodingAgentResult.file_content`) gotowej do zapisu na dysk.
+### 1. Role in the Reasoning Loop
+The Coder Agent is a specialized second-level sub-agent invoked exclusively by the Orchestrator **after** the user approves a plan (Human-in-the-loop, `OrchestratorEvaluation.is_actionable == True` + CLI acceptance `Y`). Its sole task is to:
+- Accept a **single** `FileAction` delegated from the approved plan (`execution_plan`).
+- Accept a minimized AST context of the target file (full content or expanded function/class signatures for editing).
+- Generate the **complete content of the resulting file** (`CodingAgentResult.file_content`) ready to be written to disk.
 
-Coder Agent **nie** ma wiedzy o strukturze całego projektu. Widzi wyłącznie:
-- `FileAction` (co zmienić, jaki typ akcji: MODIFY/CREATE/DELETE).
-- Kontekst pliku docelowego (z AST Minimizera — rozwinięty do pełnego kodu w strefie edycji).
-- Obiekt `TaskRequest` (problem_definition, expected_results) jako kotwicę domenową.
-- Opcjonalnie: feedback z poprzedniej iteracji Gatekeepera (`GatekeeperReview.review_comments`).
+The Coder Agent **does not** have knowledge of the overall project structure. It only sees:
+- `FileAction` (what to change, what action type: MODIFY/CREATE/DELETE).
+- Target file context (from AST Minimizer — expanded to full code in the editing zone).
+- The `TaskRequest` object (problem_definition, expected_results) as a domain anchor.
+- Optionally: feedback from the previous Gatekeeper iteration (`GatekeeperReview.review_comments`).
 
-### 2. Schematy Pydantic
-Istniejące modele pokrywają większość potrzeb:
-- **Wejście**: `FileAction` (z planu Orkiestratora) + `TaskRequest` (kontekst domeny) + `MinimizedContext` (kod AST).
-- **Wyjście (result_type)**: `CodingAgentResult` (file_path + file_content) — strict schema wymuszony przez Pydantic AI.
+### 2. Pydantic Schemas
+Existing models cover most needs:
+- **Input**: `FileAction` (from Orchestrator's plan) + `TaskRequest` (domain context) + `MinimizedContext` (AST code).
+- **Output (result_type)**: `CodingAgentResult` (file_path + file_content) — strict schema enforced by Pydantic AI.
 
-Potrzebne jest **jedno nowe DTO wewnętrzne**: `CoderAgentInput` — agregujący payload wejściowy montowany przez Orkiestratora (serializowany do `user_message`).
+**One new internal DTO** is needed: `CoderAgentInput` — aggregating the input payload assembled by the Orchestrator (serialized to `user_message`).
 
-### 3. Interakcja z OpenRouterLLMService
-Coder Agent jest czystym konsumentem `generate_structured_response`:
+### 3. Interaction with OpenRouterLLMService
+The Coder Agent is a pure consumer of `generate_structured_response`:
 ```python
 result = await llm_service.generate_structured_response(
     user_message=coder_input_serialized,
@@ -32,165 +32,165 @@ result = await llm_service.generate_structured_response(
     system_message=CODER_SYSTEM_PROMPT
 )
 ```
-Nie korzysta ze `stream_chat` (nie potrzebuje strumieniowania na żywo). Wynik jest od razu zwalidowanym obiektem `CodingAgentResult`.
+It does not use `stream_chat` (does not need live streaming). The result is immediately a validated `CodingAgentResult` object.
 
-### 4. Bezpieczeństwo i izolacja
-- Coder Agent sam nie wykonuje żadnych operacji I/O — produkuje jedynie tekst kodu.
-- Zapis na dysk, formatowanie (Black/Prettier) i testy odpalane są przez OEM **po** zwróceniu wyniku.
-- Klucze API nie są wstrzykiwane w prompt — są izolowane w `OpenRouterLLMService`.
-- Prompt systemowy zawiera instrukcje anty-injection: zakaz generowania kodu odczytującego zmienne środowiskowe, zakaz importowania `os.environ`.
+### 4. Security and Isolation
+- The Coder Agent does not perform any I/O operations itself — it only produces code text.
+- Writing to disk, formatting (Black/Prettier), and tests are triggered by the OEM **after** returning the result.
+- API keys are not injected into the prompt — they are isolated in `OpenRouterLLMService`.
+- The system prompt contains anti-injection instructions: no generating code that reads environment variables, no importing `os.environ`.
 
-### 5. Obsługa błędów i budżet
-- Walidacja Pydantic (`CodingAgentResult`) łapie halucynacje formatu. Niepoprawna odpowiedź → retry w budżecie `task_budget_retries`.
-- Coder Agent jest częścią pętli Coder→Gatekeeper. Każda iteracja (odrzucenie Gatekeepera + ponowna próba) dekrementuje `task_budget_retries`.
-- Timeout HTTP i błędy sieciowe mają własny niezależny limit `http_max_retries`.
+### 5. Error Handling and Budget
+- Pydantic validation (`CodingAgentResult`) catches formatting hallucinations. Incorrect response → retry within `task_budget_retries`.
+- The Coder Agent is part of the Coder→Gatekeeper loop. Every iteration (Gatekeeper rejection + retry) decrements `task_budget_retries`.
+- HTTP timeout and network errors have their own independent `http_max_retries` limit.
 
 ### 6. Human-in-the-loop
-Coder Agent nie kontaktuje się bezpośrednio z użytkownikiem. HITL odbywa się wyłącznie:
-- **Przed** wywołaniem Codera: Orkiestrator prezentuje plan i czeka na `Y/N`.
-- **Po** pętli Coder→Gatekeeper: wynik (diff) prezentowany w CLI do zatwierdzenia commitu.
-Formatowanie kodu (Black/Prettier) jest wymuszone przez OEM na pliku dyskowym pomiędzy Coder a Gatekeeper.
+The Coder Agent does not contact the user directly. HITL occurs strictly:
+- **Before** invoking Coder: Orchestrator presents the plan and waits for `Y/N`.
+- **After** Coder→Gatekeeper loop: result (diff) is presented in CLI to approve commit.
+Code formatting (Black/Prettier) is enforced by the OEM on the disk file between Coder and Gatekeeper.
 
 </analysis>
 
 ---
 
-## 1. Przegląd Funkcjonalności
+## 1. Feature Overview
 
-**Sub-agent Kodujący (Coder Agent)** jest wyspecjalizowanym agentem wykonawczym w architekturze pętli rozumowania systemu „fixy". Stanowi drugie ogniwo hierarchii `Orkiestrator → Coder → Gatekeeper` i odpowiada wyłącznie za **fizyczne napisanie kodu rozwiązania** w oparciu o precyzyjnie delegowany, zminimalizowany kontekst.
+The **Coder Agent** is a specialized executive agent in the reasoning loop architecture of the "fixy" system. It represents the second link in the `Orchestrator → Coder → Gatekeeper` hierarchy and is solely responsible for **physically writing the solution code** based on precisely delegated, minimized context.
 
-### Kluczowe cechy projektowe:
-- **Izolacja odpowiedzialności**: Coder Agent nie zna struktury całego projektu — operuje wyłącznie na zakresie jednego pliku (`FileAction`) z dostarczonym kontekstem AST.
-- **Strict Schema Output**: Odpowiedź LLM jest wymuszana przez Pydantic AI w formacie `CodingAgentResult` (strict mode), eliminując halucynacje formatowe.
-- **Bezstanowość**: Każde wywołanie Codera jest atomowe. Nie przechowuje sesji — stan pętli (retry counter, trace log) zarządzany jest przez Orkiestratora.
-- **Pętla korekcyjna**: W przypadku odrzucenia przez Gatekeepera, Coder Agent otrzymuje feedback (`review_comments`) i ponawia próbę w ramach budżetu `task_budget_retries`.
+### Key Design Features:
+- **Responsibility Isolation**: The Coder Agent doesn't know the whole project's structure — it operates exclusively on the scope of a single file (`FileAction`) with provided AST context.
+- **Strict Schema Output**: LLM response is enforced by Pydantic AI in the `CodingAgentResult` format (strict mode), eliminating format hallucinations.
+- **Statelessness**: Every Coder invocation is atomic. It does not store sessions — the loop state (retry counter, trace log) is managed by the Orchestrator.
+- **Correction Loop**: Upon rejection by Gatekeeper, the Coder Agent receives feedback (`review_comments`) and retries within the `task_budget_retries` budget.
 
-### Pozycja w Reasoning Loop:
+### Position in the Reasoning Loop:
 ```
-[CLI Input] → [Parser/AST] → [Orkiestrator] → [HITL: Y/N]
+[CLI Input] → [Parser/AST] → [Orchestrator] → [HITL: Y/N]
                                     ↓
                               ┌─────────────┐
                               │ Coder Agent  │ ← FileAction + MinimizedContext
                               └──────┬───────┘
                                      ↓
-                              [OEM: Black/Prettier + zapis na dysk]
+                              [OEM: Black/Prettier + disk write]
                                      ↓
                               ┌─────────────┐
                               │ Gatekeeper   │ → is_approved?
                               └──────┬───────┘
                                      ↓
-                          [TAK: diff + HITL commit] / [NIE: retry ← review_comments]
+                          [YES: diff + HITL commit] / [NO: retry ← review_comments]
 ```
 
 ---
 
-## 2. Definicje Schematów (Modele Pydantic)
+## 2. Schema Definitions (Pydantic Models)
 
-### 2.1 Istniejące modele — wykorzystywane bez modyfikacji
+### 2.1 Existing Models — Used without modification
 
-| Model | Rola w kontekście Codera |
+| Model | Role in Coder context |
 |---|---|
-| `TaskRequest` | Kotwica domenowa — `problem_definition` i `expected_results` definiują cel edycji. |
-| `FileAction` | Dyrektywa z planu Orkiestratora: co robić (`MODIFY`/`CREATE`/`DELETE`), na jakim pliku, z jakim opisem. |
-| `CodingAgentResult` | **result_type** agenta Pydantic AI — strict schema wymuszający pola `file_path` (str) i `file_content` (str). |
-| `MinimizedContext` | Zredukowany kontekst AST pliku docelowego (sygnatury + rozwinięta strefa edycji). |
-| `GatekeeperReview` | Feedback z Bramkarza (pola `is_approved`, `review_comments`) służący jako wejście do retry. |
-| `LLMConfig` | Parametry modelu: `temperature`, `max_tokens`, `task_budget_retries`. |
+| `TaskRequest` | Domain anchor — `problem_definition` and `expected_results` define the editing goal. |
+| `FileAction` | Directive from Orchestrator's plan: what to do (`MODIFY`/`CREATE`/`DELETE`), on which file, with what description. |
+| `CodingAgentResult` | **result_type** of the Pydantic AI agent — strict schema enforcing `file_path` (str) and `file_content` (str) fields. |
+| `MinimizedContext` | Reduced AST context of the target file (signatures + expanded editing zone). |
+| `GatekeeperReview` | Feedback from Gatekeeper (`is_approved`, `review_comments` fields) used as input for retry. |
+| `LLMConfig` | Model parameters: `temperature`, `max_tokens`, `task_budget_retries`. |
 
-### 2.2 Nowy model: `CoderAgentInput` (wewnętrzne DTO)
+### 2.2 New Model: `CoderAgentInput` (Internal DTO)
 
-Agregat montowany przez Orkiestratora i serializowany do `user_message` wywołania LLM:
+Aggregate assembled by the Orchestrator and serialized to `user_message` for LLM invocation:
 
 ```python
 class CoderAgentInput(BaseModel):
     """
-    Payload wejściowy montowany przez Orkiestratora przed wywołaniem Coder Agenta.
-    Serializowany do JSON jako `user_message` w generate_structured_response.
+    Input payload assembled by the Orchestrator before invoking Coder Agent.
+    Serialized to JSON as `user_message` in generate_structured_response.
     """
     task_context: TaskRequest = Field(
         ..., 
-        description="Oryginalny opis problemu i oczekiwanych rezultatów z pliku Markdown."
+        description="Original problem description and expected results from the Markdown file."
     )
     file_action: FileAction = Field(
         ..., 
-        description="Pojedyncza dyrektywa operacyjna: typ akcji, ścieżka pliku, opis zakresu."
+        description="Single operational directive: action type, file path, scope description."
     )
     current_file_content: Optional[str] = Field(
         None, 
         description=(
-            "Pełna treść docelowego pliku (MODIFY) lub None (CREATE). "
-            "Dla MODIFY — rozwinięty z MinimizedContext kontekst pliku do edycji."
+            "Full content of the target file (MODIFY) or None (CREATE). "
+            "For MODIFY — the editing file context expanded from MinimizedContext."
         )
     )
     gatekeeper_feedback: Optional[str] = Field(
         None, 
         description=(
-            "Feedback z poprzedniej iteracji Gatekeepera (review_comments). "
-            "Obecny wyłącznie przy retry po odrzuceniu."
+            "Feedback from the previous Gatekeeper iteration (review_comments). "
+            "Present only during a retry after rejection."
         )
     )
     retry_attempt: int = Field(
         default=0, ge=0, 
-        description="Numer bieżącej próby (0 = pierwsza). Pomaga LLM skoncentrować się na poprawkach."
+        description="Current attempt number (0 = first). Helps LLM focus on corrections."
     )
 ```
 
-**Uzasadnienie**: Zamiast budować prompt ad-hoc ze stringów, serializujemy ustrukturyzowany obiekt. Dzięki temu:
-- Pydantic waliduje dane **przed** wysłaniem do API (fail-fast).
-- Struktura jest deterministyczna i testowalna.
-- W Execution Trace Log zachowujemy pełny obiekt wejściowy (audyt).
+**Justification**: Instead of building an ad-hoc string prompt, we serialize a structured object. Thus:
+- Pydantic validates data **before** sending it to the API (fail-fast).
+- The structure is deterministic and testable.
+- We retain the full input object in the Execution Trace Log (audit).
 
-### 2.3 Nowy model: `CoderTaskResult` (opcjonalny wrapper orkiestratorowy)
+### 2.3 New Model: `CoderTaskResult` (Optional Orchestrator Wrapper)
 
 ```python
 class CoderTaskResult(BaseModel):
     """
-    Wynik pracy Coder Agenta obudowany metadanymi procesowymi
-    używanymi przez Orkiestratora do zarządzania pętlą.
+    Coder Agent's work result wrapped with process metadata
+    used by the Orchestrator to manage the loop.
     """
     coding_result: CodingAgentResult = Field(
-        ..., description="Surowy wynik z Pydantic AI (file_path + file_content)."
+        ..., description="Raw result from Pydantic AI (file_path + file_content)."
     )
     formatter_applied: bool = Field(
-        default=False, description="Czy OEM zdążył zaaplikować formatter (Black/Prettier)."
+        default=False, description="Whether OEM managed to apply formatter (Black/Prettier)."
     )
     formatted_file_content: Optional[str] = Field(
-        None, description="Treść pliku PO przetworzeniu przez formatter (jeśli zastosowany)."
+        None, description="File content AFTER processing by formatter (if applied)."
     )
 ```
 
 ---
 
-## 3. Logika Agenta i Przepływ Danych
+## 3. Agent Logic and Data Flow
 
-### 3.1 Cykl życia pojedynczego wywołania
+### 3.1 Lifecycle of a Single Invocation
 
 ```
-Orkiestrator                    Coder Agent Module                OpenRouterLLMService
+Orchestrator                    Coder Agent Module                OpenRouterLLMService
     │                                  │                                │
-    │  1. Buduje CoderAgentInput       │                                │
+    │  1. Builds CoderAgentInput       │                                │
     │─────────────────────────────────>│                                │
-    │                                  │  2. Serializuje do JSON        │
-    │                                  │  3. Montuje system_message     │
-    │                                  │  4. Wywołuje LLM               │
+    │                                  │  2. Serializes to JSON         │
+    │                                  │  3. Assembles system_message   │
+    │                                  │  4. Invokes LLM                │
     │                                  │───────────────────────────────>│
     │                                  │                                │
-    │                                  │  5. Zwraca CodingAgentResult   │
+    │                                  │  5. Returns CodingAgentResult  │
     │                                  │<───────────────────────────────│
     │                                  │                                │
-    │  6. Zwraca zwalidowany wynik     │                                │
+    │  6. Returns validated result     │                                │
     │<─────────────────────────────────│                                │
     │                                  │                                │
-    │  7. Przekazuje do OEM            │                                │
-    │     (zapis + formatter)          │                                │
+    │  7. Passes to OEM                │                                │
+    │     (write + formatter)          │                                │
     │                                  │                                │
-    │  8. Przekazuje do Gatekeepera    │                                │
-    │     (testy + review)             │                                │
+    │  8. Passes to Gatekeeper         │                                │
+    │     (tests + review)             │                                │
 ```
 
-### 3.2 Główna klasa: `CodingAgentService`
+### 3.2 Main Class: `CodingAgentService`
 
-Plik: `src/agents/coder.py`
+File: `src/agents/coder.py`
 
 ```python
 from pydantic_ai import Agent
@@ -202,8 +202,8 @@ from src.agents.prompts.coder_prompts import CODER_SYSTEM_PROMPT
 
 class CodingAgentService:
     """
-    Enkapsuluje logikę wywołania Sub-agenta Kodującego.
-    Nie zarządza pętlą retry — to odpowiedzialność Orkiestratora.
+    Encapsulates the coding sub-agent invocation logic.
+    Does not manage the retry loop — that is the Orchestrator's responsibility.
     """
 
     def __init__(self, llm_service: OpenRouterLLMService):
@@ -211,17 +211,17 @@ class CodingAgentService:
 
     async def generate_code(self, agent_input: CoderAgentInput) -> CodingAgentResult:
         """
-        Pojedyncze, atomowe wywołanie Coder Agenta.
+        Single, atomic invocation of the Coder Agent.
         
         Args:
-            agent_input: Zwalidowany payload wejściowy (CoderAgentInput).
+            agent_input: Validated input payload (CoderAgentInput).
             
         Returns:
-            CodingAgentResult — strict-schema wynik z file_path i file_content.
+            CodingAgentResult — strict-schema result with file_path and file_content.
             
         Raises:
-            pydantic.ValidationError: Halucynacja formatu odpowiedzi.
-            openai.APIError: Błędy sieciowe (obsługiwane wyżej przez retry HTTP).
+            pydantic.ValidationError: Format hallucination in response.
+            openai.APIError: Network errors (handled upstream by HTTP retries).
         """
         user_message = agent_input.model_dump_json()
 
@@ -231,23 +231,23 @@ class CodingAgentService:
             system_message=CODER_SYSTEM_PROMPT,
         )
         
-        # Walidacja spójności: ścieżka pliku w wyniku MUSI zgadzać się z dyrektywą
+        # Consistency validation: file path in result MUST match the directive
         if result.file_path != agent_input.file_action.file_path:
             raise ValueError(
-                f"Coder Agent zwrócił file_path='{result.file_path}', "
-                f"oczekiwano '{agent_input.file_action.file_path}'. "
-                "Potencjalna halucynacja ścieżki."
+                f"Coder Agent returned file_path='{result.file_path}', "
+                f"expected '{agent_input.file_action.file_path}'. "
+                "Potential path hallucination."
             )
 
         return result
 ```
 
-### 3.3 Pętla Coder→Gatekeeper (zarządzana przez Orkiestratora)
+### 3.3 Coder→Gatekeeper Loop (managed by Orchestrator)
 
-Logika retry leży **poza** Coder Agentem — w Orkiestratorze:
+Retry logic resides **outside** Coder Agent — in the Orchestrator:
 
 ```python
-# Pseudokod logiki w Orkiestratorze (src/agents/orchestrator.py)
+# Pseudocode of Orchestrator logic (src/agents/orchestrator.py)
 async def _execute_file_action(
     self,
     file_action: FileAction,
@@ -257,12 +257,12 @@ async def _execute_file_action(
     config: LLMConfig,
 ) -> CoderTaskResult:
     """
-    Realizuje pełny cykl Coder→OEM→Gatekeeper z retry.
+    Executes a full Coder→OEM→Gatekeeper cycle with retries.
     """
     gatekeeper_feedback: Optional[str] = None
     
     for attempt in range(config.task_budget_retries):
-        # 1. Przygotuj wejście Codera
+        # 1. Prepare Coder input
         coder_input = CoderAgentInput(
             task_context=task,
             file_action=file_action,
@@ -276,19 +276,19 @@ async def _execute_file_action(
             f"for {file_action.file_path} ({file_action.action_type.value})"
         )
         
-        # 2. Wywołaj Coder Agenta
+        # 2. Invoke Coder Agent
         coding_result = await self._coder_service.generate_code(coder_input)
         
-        # 3. Zapis na dysk + formatter (OEM) — zwraca WriteAndFormatResult
+        # 3. Write to disk + formatter (OEM) — returns WriteAndFormatResult
         format_result = await self._oem.write_and_format(
             file_path=coding_result.file_path,
             content=coding_result.file_content,
         )
         
-        # 4. Uruchom testy (OEM)
+        # 4. Run tests (OEM)
         test_result = await self._oem.run_tests()
         
-        # 5. Wywołaj Gatekeepera
+        # 5. Invoke Gatekeeper
         diff_content = await self._git_manager.get_diff()
         gatekeeper_input = GatekeeperInput(
             task_context=task,
@@ -313,80 +313,80 @@ async def _execute_file_action(
                 formatted_file_content=format_result.formatted_content,
             )
         
-        # Odrzucenie — podaj feedback do następnej iteracji
+        # Rejection — supply feedback for next iteration
         gatekeeper_feedback = gatekeeper_review.review_comments
         trace_log.retries_used += 1
         trace_log.trace_events_log.append(
             f"[GATEKEEPER] REJECTED (attempt {attempt+1}): {gatekeeper_feedback}"
         )
     
-    # Wyczerpano budżet — Fail-Safe
+    # Budget exhausted — Fail-Safe
     trace_log.final_status = ExecutionTraceLogStatus.FAIL_SAFE_TRIGGERED
     trace_log.trace_events_log.append(
         f"[FAIL-SAFE] Budget exhausted after {config.task_budget_retries} attempts "
         f"for {file_action.file_path}. Terminating loop."
     )
     raise BudgetExhaustedError(
-        f"Task budget ({config.task_budget_retries} retries) wyczerpany dla "
-        f"{file_action.file_path}. Ostatni feedback: {gatekeeper_feedback}"
+        f"Task budget ({config.task_budget_retries} retries) exhausted for "
+        f"{file_action.file_path}. Last feedback: {gatekeeper_feedback}"
     )
 ```
 
-### 3.4 Strategia iteracji po wielu plikach
+### 3.4 Multi-file Iteration Strategy
 
-Orkiestrator iteruje po `OrchestratorEvaluation.execution_plan` (lista `FileAction`) **sekwencyjnie**, plik po pliku. Każdy plik ma własny cykl Coder→Gatekeeper z pełnym budżetem retry. Rationale:
-- Sekwencyjna obróbka pozwala na zapis pośrednich wyników (jeden plik poprawiony = jest na dysku).
-- Jeśli budżet wyczerpie się na pliku N, pliki 1..N-1 pozostają poprawnie zapisane na branchu.
-- Orkiestrator loguje postęp w `ExecutionTraceLog`.
+The Orchestrator iterates over `OrchestratorEvaluation.execution_plan` (list of `FileAction`) **sequentially**, file by file. Each file has its own Coder→Gatekeeper cycle with a full retry budget. Rationale:
+- Sequential processing allows saving intermediate results (one file fixed = it's on disk).
+- If the budget exhausts on file N, files 1..N-1 remain correctly saved on the branch.
+- The Orchestrator logs progress into `ExecutionTraceLog`.
 
 ---
 
-## 4. Zarządzanie Promptami i Kontekstem
+## 4. Prompt and Context Management
 
-### 4.1 Prompt systemowy Coder Agenta (`CODER_SYSTEM_PROMPT`)
+### 4.1 Coder Agent System Prompt (`CODER_SYSTEM_PROMPT`)
 
-Plik: `src/agents/prompts/coder_prompts.py`
+File: `src/agents/prompts/coder_prompts.py`
 
 ```python
-CODER_SYSTEM_PROMPT = """Jesteś precyzyjnym sub-agentem kodującym systemu "fixy". 
-Twoje JEDYNE zadanie to wygenerowanie kompletnej, gotowej do zapisu treści pliku.
+CODER_SYSTEM_PROMPT = """You are a precise coding sub-agent of the "fixy" system. 
+Your SOLE task is to generate the complete, ready-to-write file content.
 
-## BEZWZGLĘDNE REGUŁY:
-1. Zwracasz WYŁĄCZNIE pełną, kompletną treść pliku — nie fragment, nie diff, nie patch.
-2. Pole `file_path` MUSI dokładnie odpowiadać ścieżce z dyrektywy `file_action.file_path`.
-3. NIE dodajesz komentarzy typu "// reszta kodu bez zmian" — wstawiasz CAŁY kod pliku.
-4. NIE generujesz kodu odczytującego zmienne środowiskowe (os.environ, process.env) ani importującego tajne klucze.
-5. NIE modyfikujesz logiki w częściach pliku, które nie są opisane w `file_action.description`.
-6. Jeżeli `file_action.action_type` to CREATE — tworzysz plik od zera zgodnie z opisem.
-7. Jeżeli `file_action.action_type` to DELETE — zwracasz `file_content` jako pusty string "".
+## ABSOLUTE RULES:
+1. You MUST return EXCLUSIVELY the full, complete file content — not a fragment, not a diff, not a patch.
+2. The `file_path` field MUST exactly match the path from the `file_action.file_path` directive.
+3. DO NOT add comments like "// rest of code unchanged" — insert the ENTIRE code of the file.
+4. DO NOT generate code reading environment variables (os.environ, process.env) or importing secret keys.
+5. DO NOT modify logic in file sections that are not described in `file_action.description`.
+6. If `file_action.action_type` is CREATE — create the file from scratch as described.
+7. If `file_action.action_type` is DELETE — return `file_content` as an empty string "".
 
-## KONTEKST WEJŚCIOWY:
-- `task_context`: Cel nadrzędny (problem do rozwiązania i oczekiwany rezultat).
-- `file_action`: Dyrektywa CO zrobić i GDZIE.
-- `current_file_content`: Obecna treść pliku (dla MODIFY) — zachowaj wszystkie niezmienione części.
-- `gatekeeper_feedback`: Jeśli obecny, oznacza że poprzednia próba została odrzucona. 
-  SKONCENTRUJ SIĘ na naprawieniu opisanych problemów.
+## INPUT CONTEXT:
+- `task_context`: The overriding goal (problem to solve and expected result).
+- `file_action`: Directive WHAT to do and WHERE.
+- `current_file_content`: Current file content (for MODIFY) — keep all unchanged parts.
+- `gatekeeper_feedback`: If present, means the previous attempt was rejected. 
+  FOCUS on fixing the described issues.
 
-## JAKOŚĆ KODU:
-- Pisz czysty, idiomatyczny kod w języku docelowego pliku.
-- Zachowuj istniejące konwencje nazewnicze i styl kodu z `current_file_content`.
-- Dodawaj type hints (Python) lub typy (TypeScript/Go) wszędzie.
-- NIE dodawaj zbędnych importów ani zależności.
+## CODE QUALITY:
+- Write clean, idiomatic code in the target file's language.
+- Maintain existing naming conventions and code style from `current_file_content`.
+- Add type hints (Python) or types (TypeScript/Go) everywhere.
+- DO NOT add superfluous imports or dependencies.
 """
 ```
 
-### 4.2 Strategia redukcji kontekstu
+### 4.2 Context Reduction Strategy
 
-Coder Agent otrzymuje kontekst **już po** procesie minimalizacji AST:
+The Coder Agent receives context **after** the AST minimization process:
 
-| Etap | Odpowiedzialny komponent | Co się dzieje |
+| Stage | Responsible Component | What Happens |
 |---|---|---|
-| 1. Cały plik źródłowy (np. 3000 linii) | AST Context Minimizer | Redukuje do sygnatur (nagłówki klas, funkcji) ≈ 300 linii |
-| 2. Orkiestrator identyfikuje strefę edycji | Orkiestrator | Na podstawie `FileAction.description` rozpoznaje, które funkcje/klasy wymagają pełnego rozwinięcia |
-| 3. Hybrydowy kontekst | Orkiestrator → Coder | Sygnatury + **pełny kod** tylko w strefie edycji |
-| 4. Serializacja do JSON | `CoderAgentInput.model_dump_json()` | Deterministyczna, walidowalna wiadomość do LLM |
+| 1. Entire source file (e.g., 3000 lines) | AST Context Minimizer | Reduces to signatures (class headers, functions) ≈ 300 lines |
+| 2. Orchestrator identifies editing zone | Orchestrator | Based on `FileAction.description`, identifies which functions/classes need full expansion |
+| 3. Hybrid context | Orchestrator → Coder | Signatures + **full code** only in the editing zone |
+| 4. Serialization to JSON | `CoderAgentInput.model_dump_json()` | Deterministic, validatable message to LLM |
 
-### 4.3 Budowa `current_file_content` dla MODIFY
+### 4.3 Building `current_file_content` for MODIFY
 
 ```python
 async def build_coder_file_context(
@@ -396,77 +396,77 @@ async def build_coder_file_context(
     full_file_content: str,
 ) -> str:
     """
-    Dla operacji MODIFY buduje hybrydowy kontekst:
-    - Sygnatury AST dla niezmienianego kodu (oszczędność tokenów).
-    - Pełna treść w strefie edycji (precyzja modyfikacji).
+    For MODIFY operations, builds a hybrid context:
+    - AST signatures for unchanged code (token saving).
+    - Full content in the editing zone (modification precision).
     
-    Dla plików < 500 linii zwraca pełną treść (koszt tokenowy akceptowalny).
+    For files < 500 lines, returns full content (token cost acceptable).
     """
     line_count = full_file_content.count('\n')
     
     if line_count < 500:
-        # Mały plik — pełna treść, brak ryzyka "lost in the middle"
+        # Small file — full content, no "lost in the middle" risk
         return full_file_content
     
-    # Duży plik — strategia hybrydowa
-    # (implementacja delegowana do AST Context Minimizer z flagą expand_zone)
+    # Large file — hybrid strategy
+    # (implementation delegated to AST Context Minimizer with expand_zone flag)
     return minimized_context.minimized_content
 ```
 
-### 4.4 Obsługa retry z feedbackiem Gatekeepera
+### 4.4 Handling Retry with Gatekeeper Feedback
 
-Przy retry (`attempt > 0`) prompt kontekstowy jest **wzbogacony** o informację zwrotną:
+On retry (`attempt > 0`), the context prompt is **augmented** with feedback:
 
 ```python
-# Wewnątrz CoderAgentInput, pole gatekeeper_feedback jest wypełniane:
+# Within CoderAgentInput, the gatekeeper_feedback field is populated:
 CoderAgentInput(
     task_context=task,
     file_action=file_action,
-    current_file_content=ORIGINAL_file_content,  # zawsze oryginał, nie poprzednia próba!
+    current_file_content=ORIGINAL_file_content,  # always original, not previous attempt!
     gatekeeper_feedback="Test test_calculate_total FAILED: AssertionError...",
     retry_attempt=1,
 )
 ```
 
-**WAŻNE**: `current_file_content` zawsze zawiera **oryginał** pliku (sprzed jakichkolwiek modyfikacji Codera). Dzięki temu agent nie buduje na własnych błędach z poprzedniej iteracji — zawsze startuje od czystego stanu z dodanym feedbackiem.
+**IMPORTANT**: `current_file_content` always contains the **original** file (from before any Coder modifications). Thus, the agent does not build upon its own mistakes from the previous iteration — it always starts from a clean state with added feedback.
 
 ---
 
-## 5. Względy Bezpieczeństwa i Izolacji
+## 5. Security and Isolation Considerations
 
-### 5.1 Izolacja kluczy API
+### 5.1 API Key Isolation
 
 ```
 ┌─────────────────────────────────────────────────┐
-│ Orkiestrator (Python runtime)                   │
+│ Orchestrator (Python runtime)                   │
 │  ├── OpenRouterLLMService                       │
-│  │    └── OPENROUTER_API_KEY (z .env.agent)     │  ← Klucz żyje WYŁĄCZNIE tutaj
+│  │    └── OPENROUTER_API_KEY (from .env.agent)  │  ← Key lives EXCLUSIVELY here
 │  ├── CodingAgentService                         │
-│  │    └── (brak dostępu do kluczy)              │  ← Konsumuje LLMService przez interfejs
+│  │    └── (no access to keys)                   │  ← Consumes LLMService via interface
 │  └── OfflineExecutionManager                    │
-│       └── env = {} (czysty sandbox)             │  ← subprocess z odciętymi zmiennymi
+│       └── env = {} (clean sandbox)              │  ← subprocess with severed variables
 └─────────────────────────────────────────────────┘
 ```
 
-- Coder Agent **nie** otrzymuje kluczy API w prompt'cie ani w żadnym innym kanale.
-- Wygenerowany kod jest uruchamiany przez OEM w **wypranym** środowisku (`env` wyczyszczone, załadowane z `.env.agent` bez kluczy API Orkiestratora).
-- Prompt systemowy explicite zabrania generowania kodu odczytującego `os.environ` lub `process.env`.
+- Coder Agent **does not** receive API keys in the prompt or through any other channel.
+- Generated code is executed by the OEM in a **sanitized** environment (`env` cleared, loaded from `.env.agent` without Orchestrator's API keys).
+- System prompt explicitly prohibits generating code that reads `os.environ` or `process.env`.
 
-### 5.2 Ochrona przed Prompt Injection
+### 5.2 Protection against Prompt Injection
 
-| Wektor ataku | Mitigacja |
+| Attack Vector | Mitigation |
 |---|---|
-| Złośliwy kod w `current_file_content` próbujący przejąć instrukcje agenta | `result_type=CodingAgentResult` (strict schema) — nawet jeśli agent „posłucha" wstrzykniętych instrukcji, output MUSI zmieścić się w dwóch polach: `file_path` (str) i `file_content` (str). |
-| Wstrzyknięcie w `TaskRequest.problem_definition` | Pydantic waliduje strukturę wejścia PRZED wysłaniem — brak pól „otwartych" na arbitralne komendy. System Prompt ma wyższy priorytet niż User Message. |
-| Wygenerowany kod próbujący odczytać klucze | OEM uruchamia testy z `env={}` (czysty kontekst). Nawet jeśli kod zawiera `os.environ.get("OPENROUTER_API_KEY")`, zwróci `None`. |
+| Malicious code in `current_file_content` attempting to hijack agent instructions | `result_type=CodingAgentResult` (strict schema) — even if the agent "listens" to injected instructions, the output MUST fit into two fields: `file_path` (str) and `file_content` (str). |
+| Injection in `TaskRequest.problem_definition` | Pydantic validates input structure BEFORE sending — no fields "open" to arbitrary commands. System Prompt has higher priority than User Message. |
+| Generated code attempting to read keys | OEM runs tests with `env={}` (clean context). Even if code contains `os.environ.get("OPENROUTER_API_KEY")`, it will return `None`. |
 
-### 5.3 Walidacja ścieżek plików (Path Traversal Guard)
+### 5.3 File Paths Validation (Path Traversal Guard)
 
 ```python
 def validate_file_path(file_path: str, project_root: str) -> str:
     """
-    Sprawdza, czy ścieżka pliku mieści się w katalogu projektu.
-    Chroni przed path traversal (../../etc/passwd).
+    Checks if the file path sits within the project directory.
+    Protects against path traversal (../../etc/passwd).
     """
     resolved = Path(project_root, file_path).resolve()
     project_resolved = Path(project_root).resolve()
@@ -479,79 +479,79 @@ def validate_file_path(file_path: str, project_root: str) -> str:
     return str(resolved)
 ```
 
-Ta walidacja jest wywołana **dwukrotnie**:
-1. Na wejściu: przy deserializacji `FileAction.file_path` od Orkiestratora.
-2. Na wyjściu: przy odbiorze `CodingAgentResult.file_path` od Codera (obrona przed halucynacją ścieżki).
+This validation is invoked **twice**:
+1. On input: upon deserializing `FileAction.file_path` from the Orchestrator.
+2. On output: upon receiving `CodingAgentResult.file_path` from Coder (defense against path hallucination).
 
 ---
 
-## 6. Obsługa Błędów i Fail-Safe
+## 6. Error Handling and Fail-Safe
 
-### 6.1 Hierarchia błędów Coder Agenta
+### 6.1 Coder Agent Error Hierarchy
 
 ```
 CodingAgentService.generate_code()
     │
-    ├── [1] pydantic.ValidationError (halucynacja formatu)
-    │       → Orkiestrator: retry w ramach task_budget_retries
+    ├── [1] pydantic.ValidationError (format hallucination)
+    │       → Orchestrator: retry within task_budget_retries
     │       → Trace: "[CODER] ValidationError: ..."
     │
-    ├── [2] ValueError (niezgodność file_path)
-    │       → Orkiestrator: retry w ramach task_budget_retries
+    ├── [2] ValueError (file_path mismatch)
+    │       → Orchestrator: retry within task_budget_retries
     │       → Trace: "[CODER] Path mismatch: ..."
     │
-    ├── [3] openai.APIError / httpx.TimeoutException (sieć)
-    │       → Obsługa przez tenacity.retry w OpenRouterLLMService
-    │       → Limit: ExecutionConfig.http_max_retries (domyślnie 3)
-    │       → NIE konsumuje task_budget_retries
+    ├── [3] openai.APIError / httpx.TimeoutException (network)
+    │       → Handled by tenacity.retry in OpenRouterLLMService
+    │       → Limit: ExecutionConfig.http_max_retries (default 3)
+    │       → DOES NOT consume task_budget_retries
     │
     └── [4] BudgetExhaustedError (task_budget_retries == 0)
-            → Orkiestrator: FAIL_SAFE_TRIGGERED
-            → Branch pozostaje z ostatnią próbą do ręcznego wglądu
+            → Orchestrator: FAIL_SAFE_TRIGGERED
+            → Branch remains with last attempt for manual review
             → Trace: "[FAIL-SAFE] Budget exhausted..."
 ```
 
-### 6.2 Separacja liczników retry
+### 6.2 Retry Counters Separation
 
 ```
 ┌─────────────────────────────────────────────────────────┐
 │                    task_budget_retries = 3              │
-│  (pętla Coder→Gatekeeper: biznesowe ponowienia)        │
+│  (Coder→Gatekeeper loop: business retries)              │
 │                                                         │
-│  Konsumowane WYŁĄCZNIE gdy:                             │
+│  Consumed EXCLUSIVELY when:                             │
 │  • GatekeeperReview.is_approved == False                │
-│  • pydantic.ValidationError przy parsowaniu CodingAgent │
-│  • ValueError (niezgodność ścieżki pliku)              │
+│  • pydantic.ValidationError when parsing CodingAgent    │
+│  • ValueError (file path mismatch)                      │
 │                                                         │
-│  NIE konsumowane przez:                                 │
-│  • HTTP timeouts / 429 (własny limit http_max_retries)  │
-│  • OEM subprocess timeouts (kill-switch 20s, własny)    │
+│  NOT consumed by:                                       │
+│  • HTTP timeouts / 429 (own limit http_max_retries)     │
+│  • OEM subprocess timeouts (kill-switch 20s, own limit) │
 └─────────────────────────────────────────────────────────┘
 ```
 
-> **Strategia retry przy `ValidationError`**: Każdy `ValidationError` (zarówno z Codera jak i Bramkarza) konsumuje jedną iterację `task_budget_retries` i restartuje **pełny** cykl Coder→OEM→Gatekeeper. Rationale: ponowne wywołanie tego samego sub-agenta z identycznym wejściem jest mało prawdopodobne do rozwiązania halucynacji formatu — nowe wejście (od Codera) daje Bramkarzowi szansę na inną odpowiedź.
+> **Retry strategy on `ValidationError`**: Every `ValidationError` (both from Coder and Gatekeeper) consumes one iteration of `task_budget_retries` and restarts the **full** Coder→OEM→Gatekeeper cycle. Rationale: calling the same sub-agent again with identical input is unlikely to resolve a format hallucination — fresh input (from Coder) gives Gatekeeper a chance for a different response.
 
-### 6.3 Logowanie do Execution Trace Log
+### 6.3 Logging to Execution Trace Log
 
-Każde wywołanie Codera generuje wpisy w `ExecutionTraceLog.trace_events_log`:
+Every Coder invocation generates entries in `ExecutionTraceLog.trace_events_log`:
 
 ```python
-# Wzorce loggowania:
+# Logging patterns:
 "[CODER] Attempt 1/3 for src/services/api.py (MODIFY)"
 "[CODER] LLM response received. file_path='src/services/api.py', content_length=2847"
 "[OEM] Formatter 'black' applied to src/services/api.py"
 "[OEM] Tests executed: exit_code=0, duration=3.2s"
-"[GATEKEEPER] APPROVED: Kod poprawny, testy przechodzą."
-# lub w przypadku odrzucenia:
-"[GATEKEEPER] REJECTED (attempt 1): Test test_foo FAILED — brak obsługi None."
+"[GATEKEEPER] APPROVED: Code correct, tests passing."
+# or in case of rejection:
+"[GATEKEEPER] REJECTED (attempt 1): Test test_foo FAILED — missing None handling."
 "[CODER] Attempt 2/3 for src/services/api.py (MODIFY) — retry with feedback"
-# lub w przypadku wyczerpania budżetu:
+# or in case of budget exhaustion:
 "[FAIL-SAFE] Budget exhausted after 3 attempts for src/services/api.py."
 ```
 
-### 6.4 Obsługa akcji DELETE
+### 6.4 Handling DELETE Actions
 
-Dla `ActionType.DELETE`, logika jest deterministyczna (nie wymaga wywołania LLM):
+For `ActionType.DELETE`, logic is deterministic (no LLM invocation required):
 
 ```python
 async def handle_delete_action(
@@ -559,158 +559,158 @@ async def handle_delete_action(
     trace_log: ExecutionTraceLog,
 ) -> CodingAgentResult:
     """
-    DELETE nie wymaga LLM — Orkiestrator sam produkuje wynik.
-    Plik kasowany jest przez OEM (os.remove w sandboxie).
+    DELETE does not require LLM — Orchestrator produces result itself.
+    File is deleted by OEM (os.remove in sandbox).
     """
     trace_log.trace_events_log.append(
         f"[CODER] DELETE action for {file_action.file_path} — no LLM call required."
     )
     return CodingAgentResult(
         file_path=file_action.file_path,
-        file_content="",  # Pusty content = sygnał kasowania dla OEM
+        file_content="",  # Empty content = deletion signal for OEM
     )
 ```
 
 ---
 
-## 7. Etapy Wdrożenia
+## 7. Implementation Steps
 
-### Krok 1: Rozszerzenie modeli Pydantic (`src/models.py`)
+### Step 1: Extending Pydantic Models (`src/models.py`)
 
-**Plik**: `src/models.py`
+**File**: `src/models.py`
 
-Dodanie nowych modeli DTO:
-- `CoderAgentInput` — wejściowy payload (sekcja 2.2).
-- `CoderTaskResult` — wrapper wyniku z metadanymi procesowymi (sekcja 2.3).
-- `BudgetExhaustedError` — dedykowany wyjątek (python Exception, nie Pydantic model, ale w `src/exceptions.py` lub bezpośrednio w agentach).
+Adding new DTO models:
+- `CoderAgentInput` — input payload (section 2.2).
+- `CoderTaskResult` — result wrapper with process metadata (section 2.3).
+- `BudgetExhaustedError` — dedicated exception (python Exception, not a Pydantic model, but in `src/exceptions.py` or directly in agents).
 
-**Sprawdzenie**:
-- Model `CoderAgentInput` poprawnie serializuje się do JSON (`model_dump_json()`).
-- Walidacja Pydantic odrzuca wejście bez wymaganego `task_context` lub `file_action`.
-
----
-
-### Krok 2: Budowa promptów systemowych (`src/agents/prompts/coder_prompts.py`)
-
-**Plik**: `src/agents/prompts/coder_prompts.py`
-
-Utworzenie stałej `CODER_SYSTEM_PROMPT` (sekcja 4.1) z regułami:
-- Zwracaj PEŁNY plik, nie fragment.
-- `file_path` musi zgadzać się z dyrektywą.
-- Zakaz odczytywania zmiennych środowiskowych.
-- Zachowanie konwencji istniejącego kodu.
-- Koncentracja na feedbacku Gatekeepera przy retry.
-
-**Sprawdzenie**:
-- Prompt nie zawiera placeholder'ów — jest kompletny i deterministyczny.
-- Długość prompta mieści się w rozsądnych ramach (< 500 tokenów).
+**Checks**:
+- Model `CoderAgentInput` serializes correctly to JSON (`model_dump_json()`).
+- Pydantic validation rejects input missing `task_context` or `file_action`.
 
 ---
 
-### Krok 3: Implementacja `CodingAgentService` (`src/agents/coder.py`)
+### Step 2: Building System Prompts (`src/agents/prompts/coder_prompts.py`)
 
-**Plik**: `src/agents/coder.py`
+**File**: `src/agents/prompts/coder_prompts.py`
 
-Klasa z metodą `async generate_code(agent_input: CoderAgentInput) -> CodingAgentResult`:
-1. Serializacja `CoderAgentInput` do JSON.
-2. Wywołanie `OpenRouterLLMService.generate_structured_response` z `result_type=CodingAgentResult`.
-3. Walidacja spójności `file_path` (guard przed halucynacją ścieżki).
-4. Zwrot zwalidowanego `CodingAgentResult`.
+Creating the `CODER_SYSTEM_PROMPT` constant (section 4.1) with rules:
+- Return the FULL file, not a fragment.
+- `file_path` must match the directive.
+- Prohibition of reading environment variables.
+- Preserving existing code conventions.
+- Focus on Gatekeeper feedback during retries.
 
-**Sprawdzenie**:
-- Unit test z `pydantic_ai.models.test.TestModel` symulujący poprawną odpowiedź.
-- Unit test na `ValueError` przy niezgodności ścieżki pliku.
-- Unit test na `ValidationError` przy złamaniu schematu odpowiedzi.
+**Checks**:
+- Prompt contains no placeholders — is complete and deterministic.
+- Prompt length stays within reasonable limits (< 500 tokens).
 
 ---
 
-### Krok 4: Implementacja walidacji ścieżek (`src/utils/path_validator.py`)
+### Step 3: Implementing `CodingAgentService` (`src/agents/coder.py`)
 
-**Plik**: `src/utils/path_validator.py`
+**File**: `src/agents/coder.py`
 
-Funkcja `validate_file_path(file_path, project_root)` (sekcja 5.3):
-- Rozwiązanie ścieżki (`Path.resolve()`).
-- Sprawdzenie przynależności do katalogu projektu.
-- Rzucenie `SecurityError` przy path traversal.
+Class with the `async generate_code(agent_input: CoderAgentInput) -> CodingAgentResult` method:
+1. Serialization of `CoderAgentInput` to JSON.
+2. Invocation of `OpenRouterLLMService.generate_structured_response` with `result_type=CodingAgentResult`.
+3. Validation of `file_path` consistency (guard against path hallucination).
+4. Return of the validated `CodingAgentResult`.
 
-**Sprawdzenie**:
+**Checks**:
+- Unit test with `pydantic_ai.models.test.TestModel` simulating a correct response.
+- Unit test for `ValueError` on file path mismatch.
+- Unit test for `ValidationError` on response schema violation.
+
+---
+
+### Step 4: Implementing Path Validation (`src/utils/path_validator.py`)
+
+**File**: `src/utils/path_validator.py`
+
+Function `validate_file_path(file_path, project_root)` (section 5.3):
+- Path resolution (`Path.resolve()`).
+- Verification of project directory membership.
+- Throwing `SecurityError` upon path traversal.
+
+**Checks**:
 - Test: `../../etc/passwd` → `SecurityError`.
-- Test: `src/main.py` → poprawna ścieżka absolutna.
-- Test: Ścieżka z symlinkiem wyychodzącym poza projekt → `SecurityError`.
+- Test: `src/main.py` → correct absolute path.
+- Test: Path with a symlink resolving outside project → `SecurityError`.
 
 ---
 
-### Krok 5: Budowa helpera kontekstowego (`src/agents/context_builder.py`)
+### Step 5: Building Context Helper (`src/agents/context_builder.py`)
 
-**Plik**: `src/agents/context_builder.py`
+**File**: `src/agents/context_builder.py`
 
-Funkcja `build_coder_file_context()` (sekcja 4.3):
-- Dla plików < 500 linii: pełna treść.
-- Dla plików > 500 linii: sygnatury AST + rozwinięta strefa edycji.
-- Determinuje, czy plik jest MODIFY (potrzebna treść) czy CREATE (brak treści).
+Function `build_coder_file_context()` (section 4.3):
+- For files < 500 lines: full content.
+- For files > 500 lines: AST signatures + expanded editing zone.
+- Determines whether the file is MODIFY (content needed) or CREATE (no content).
 
-**Sprawdzenie**:
-- Test z plikiem 100 linii → pełna treść.
-- Test z plikiem 1000 linii → zredukowana treść z zachowaną strefą edycji.
-- Test z akcją CREATE → `current_file_content=None`.
-
----
-
-### Krok 6: Wpięcie w Orkiestratora (integracja pętli Coder→Gatekeeper)
-
-**Plik**: `src/agents/orchestrator.py` (modyfikacja)
-
-Dodanie metody `_execute_file_action()` (sekcja 3.3):
-1. Iteracja po budżecie `task_budget_retries`.
-2. Montaż `CoderAgentInput` z opcjonalnym feedbackiem.
-3. Wywołanie `CodingAgentService.generate_code()`.
-4. Przekazanie wyniku do OEM (`write_and_format`).
-5. Uruchomienie testów (`run_tests`).
-6. Wywołanie Gatekeepera.
-7. Obsługa approve/reject/fail-safe.
-8. Logging do `ExecutionTraceLog`.
-
-**Sprawdzenie**:
-- Test integracyjny: Coder→OEM→Gatekeeper (z mock'ami serwisów).
-- Test fail-safe: 3 odrzucenia → `BudgetExhaustedError` + `FAIL_SAFE_TRIGGERED`.
-- Test sukcesu z pierwszej próby → 0 retry.
+**Checks**:
+- Test with 100-line file → full content.
+- Test with 1000-line file → reduced content with preserved editing zone.
+- Test with CREATE action → `current_file_content=None`.
 
 ---
 
-### Krok 7: Obsługa akcji DELETE (fast-path bez LLM)
+### Step 6: Plugging into Orchestrator (Coder→Gatekeeper Loop Integration)
 
-**Plik**: `src/agents/coder.py` (rozszerzenie)
+**File**: `src/agents/orchestrator.py` (modification)
 
-Metoda `handle_delete_action()` (sekcja 6.4):
-- Deterministic path — brak wywołania LLM.
-- Zwrot pustego `CodingAgentResult`.
-- OEM kasuje plik z dysku.
+Adding the `_execute_file_action()` method (section 3.3):
+1. Iteration across `task_budget_retries` budget.
+2. Assembly of `CoderAgentInput` with optional feedback.
+3. Invocation of `CodingAgentService.generate_code()`.
+4. Passing result to OEM (`write_and_format`).
+5. Running tests (`run_tests`).
+6. Invoking Gatekeeper.
+7. Handling approve/reject/fail-safe.
+8. Logging to `ExecutionTraceLog`.
 
-**Sprawdzenie**:
-- Test: DELETE → brak wywołania `generate_structured_response`.
+**Checks**:
+- Integration test: Coder→OEM→Gatekeeper (with service mocks).
+- Fail-safe test: 3 rejections → `BudgetExhaustedError` + `FAIL_SAFE_TRIGGERED`.
+- Success from first attempt test → 0 retries.
+
+---
+
+### Step 7: Handling DELETE Actions (Fast-path without LLM)
+
+**File**: `src/agents/coder.py` (extension)
+
+Method `handle_delete_action()` (section 6.4):
+- Deterministic path — no LLM invocation.
+- Returns empty `CodingAgentResult`.
+- OEM deletes file from disk.
+
+**Checks**:
+- Test: DELETE → no invocation of `generate_structured_response`.
 - Test: CodingAgentResult.file_content == "".
 
 ---
 
-### Krok 8: Testy jednostkowe i integracyjne
+### Step 8: Unit and Integration Tests
 
-**Plik**: `tests/test_coder_agent.py`
+**File**: `tests/test_coder_agent.py`
 
-1. **Test z `TestModel`** (Pydantic AI): Symulacja poprawnej odpowiedzi modelu pod `CodingAgentResult`.
-2. **Test halucynacji ścieżki**: Model zwraca `file_path != oczekiwana` → `ValueError`.
-3. **Test halucynacji formatu**: Model zwraca niepoprawny JSON → `ValidationError`.
-4. **Test retry z feedbackiem**: Sprawdzenie, że `gatekeeper_feedback` jest poprawnie przekazywany.
-5. **Test budżetu**: 3 odrzucenia → `BudgetExhaustedError`.
-6. **Test sekwencyjnej obróbki plików**: 2 `FileAction` → 2 pełne cykle, niezależne budżety.
-7. **Test security**: Path traversal w `CodingAgentResult.file_path` → `SecurityError`.
+1. **Test with `TestModel`** (Pydantic AI): Simulation of correct model response under `CodingAgentResult`.
+2. **Path hallucination test**: Model returns `file_path != expected` → `ValueError`.
+3. **Format hallucination test**: Model returns invalid JSON → `ValidationError`.
+4. **Retry with feedback test**: Verifying that `gatekeeper_feedback` is correctly passed.
+5. **Budget test**: 3 rejections → `BudgetExhaustedError`.
+6. **Sequential file processing test**: 2 `FileAction`s → 2 full cycles, independent budgets.
+7. **Security test**: Path traversal in `CodingAgentResult.file_path` → `SecurityError`.
 
 ---
 
-### Krok 9: Dokumentacja Execution Trace Log
+### Step 9: Documentation of Execution Trace Log
 
-**Plik**: `src/agents/coder.py` + `src/agents/orchestrator.py`
+**File**: `src/agents/coder.py` + `src/agents/orchestrator.py`
 
-Zapewnienie, że każdy krok w cyklu życia Codera generuje wpis w `trace_events_log` zgodny z formatem audytu:
+Ensuring that every step in Coder's lifecycle generates an entry in `trace_events_log` conformant to the audit format:
 - `[CODER] Attempt X/Y for <file> (<action_type>)`
 - `[CODER] LLM response: content_length=N`
 - `[CODER] Validation passed / failed: <reason>`
@@ -720,7 +720,7 @@ Zapewnienie, że każdy krok w cyklu życia Codera generuje wpis w `trace_events
 
 ---
 
-## Podsumowanie Pliku Projektu
+## File Project Summary
 
 ```
 src/
@@ -737,8 +737,9 @@ src/
 │   ├── __init__.py
 │   └── path_validator.py              # validate_file_path() (NEW)
 ├── services/
-│   ├── openrouter_service.py          # (bez zmian — konsumowany)
-│   └── execution.py                   # (OEM — bez zmian, konsumowany)
+│   ├── openrouter_service.py          # (no changes — consumed)
+│   └── execution.py                   # (OEM — no changes, consumed)
 tests/
 ├── test_coder_agent.py                # Unit + integration tests (NEW)
 ```
+

@@ -1,49 +1,49 @@
-Twoim zadaniem jest wdrożenie komponentu systemu fixy (opartego na Pydantic AI lub powiązanego z infrastrukturą CLI) w oparciu o podany plan wdrożenia. Twoim celem jest stworzenie solidnej i dobrze zorganizowanej implementacji w języku Python 3.14+, która zapewnia rygorystyczne bezpieczeństwo typów (strict typing), pełną izolację środowiskową oraz podąża za wszystkimi logicznymi krokami opisanymi w planie.
+Your task is to implement a fixy system component (based on Pydantic AI or tied to the CLI infrastructure) based on the provided implementation plan. Your goal is to deliver a robust and well-organized Python 3.14+ implementation ensuring strict typing, complete environmental isolation, and adherence to all logical steps outlined in the plan.
 
-Najpierw dokładnie przejrzyj dostarczony plan wdrożenia, definicje z PRD i modele:
+First, carefully review the provided implementation plan, PRD definitions, and models:
 
 <implementation_plan>
-{{component-implementation-plan}} <- dodaj referencję do planu implementacji (np. @.ai/planning/coder-agent-plan.md, @.ai/planning/orchestrator-agent-plan.md itp.)
+{{component-implementation-plan}} <- add a reference to the implementation plan (e.g. @.ai/planning/coder-agent-plan.md, @.ai/planning/orchestrator-agent-plan.md, etc.)
 </implementation_plan>
 
 <models>
-{{pydantic-models}} <- dodaj referencje do definicji modeli (np. @src/models.py)
+{{pydantic-models}} <- add references to model definitions (e.g. @src/models.py)
 </models>
 
 <implementation_rules>
-{{rules}} <- dodaj referencje do reguł projektu (np. @.ai/agent/rules.md)
+{{rules}} <- add references to project rules (e.g. @.ai/agent/rules.md)
 </implementation_rules>
 
 <implementation_approach>
-Realizuj maksymalnie 3 kroki planu implementacji, podsumuj krótko co zrobiłeś i opisz swój plan na 3 kolejne działania. Zatrzymaj w tym momencie pracę i czekaj na mój feedback.
+Execute a maximum of 3 steps from the implementation plan, briefly summarize what you did, and describe your plan for the next 3 steps. Pause your work at this point and wait for my feedback.
 </implementation_approach>
 
-Teraz wykonaj następujące kroki, aby zaimplementować żądany komponent systemu fixy:
+Now follow these steps to implement the requested fixy system component:
 
-1. **Przeanalizuj plan wdrożenia i architekturę:**
-   - Określ rolę komponentu (np. Orkiestrator, Sub-agent, Parser, GitManager, Offline Execution Manager) oraz jego miejsce w pętli rozumowania (Reasoning Loop).
-   - Zdefiniuj poprawny przepływ danych w oparciu o modele wejściowe (Input) oraz wyjściowe (Output) klas Pydantic (szukaj np. TaskRequest, OrchestratorEvaluation, CodingAgentResult).
-   - Zidentyfikuj restrykcje bezpieczeństwa dotyczące tego pliku (np. czy dany plik ma prawo odczytać ścieżkę absolutną, czy może tworzyć procesy kompilacji env={}).
+1. **Analyze the implementation plan and architecture:**
+   - Determine the role of the component (e.g. Orchestrator, Sub-agent, Parser, GitManager, Offline Execution Manager) and its place in the Reasoning Loop.
+   - Define correct data flows based on input and output Pydantic classes (e.g. look for TaskRequest, OrchestratorEvaluation, CodingAgentResult).
+   - Identify security restrictions concerning this file (e.g., is the file allowed to read absolute paths? Is it allowed to spawn build processes with env={}?).
 
-2. **Rozpocznij implementację i walidację struktury:**
-   - Rozpocznij od klas, sygnatur i zależności. Rygorystycznie typuj wszystkie argumenty i wartości zwracane, korzystając m.in. z opcji rzucania ostrzeżeń oraz statycznej analizy.
-   - Jeżeli tworzysz model lub agenta (Pydantic AI), wprowadź odpowiednie dekoratory logiczne (@agent.system_prompt, @agent.tool) i uwzględnij wstrzykiwanie kontekstu.
-   - Pamiętaj, aby logika nie konsumowała automatycznie kluczy zabezpieczeń z systemu (os.environ). Wszystko musi podążać konwencją autoryzacji z dedykowanego pliku konfiguracyjnego (np. .env.agent).
-   - Wdróż reguły chroniące repozytorium użytkownika (np. bezwzględny path traversal guard oraz sprawdzanie czystości drzewa Git).
+2. **Begin implementation and structure validation:**
+   - Start with classes, signatures, and dependencies. Strictly type all arguments and return values utilizing warning configurations and static analysis.
+   - If developing a model or agent (Pydantic AI), add proper logic decorators (@agent.system_prompt, @agent.tool) and account for context injection.
+   - Ensure the logic does not automatically consume security keys from the system (os.environ). Everything must follow the authorization convention tied to a dedicated configuration file (e.g., .env.agent).
+   - Implement rules protecting the user's repository (e.g., an absolute path traversal guard and verifying a clean Git tree).
 
-3. **Mechanizmy Fail-Safe (Budżety i błędy):**
-   - Odpowiednio obsługuj błędy walidacji modeli jako kluczowe narzędzia wychwytujące "halucynacje formatowe". Traktuj pydantic.ValidationError z należytą uwagą.
-   - W przypadku implementacji pętli biznesowej połączonej z sub-agentami, egzekwuj twardy budżet (zmienną powiązaną z ilością cykli dopieszczania i awarii – np. task_budget_retries).
-   - Odpowiedzialnie rejestruj stan działania u usługach logujących do zebrania całościowego zrzutu z trasy audytowej (Execution Trace Log).
+3. **Fail-Safe Mechanisms (Budgets and Errors):**
+   - Correctly handle model validation errors as key tools catching "formatting hallucinations". Treat pydantic.ValidationError with due diligence.
+   - When building a business loop connected to sub-agents, enforce a hard budget (a variable linked to the number of refinement and failure cycles – e.g. task_budget_retries).
+   - Responsibly record execution statuses in logging services to gather a complete snapshot for the audit trail (Execution Trace Log).
 
-4. **Rozważania i izolacja testowa:**
-   - Zadbaj o obsłużenie "Rainy-Day cases", zwłaszcza pod kątem nieskończonego wywoływania narzędzi, niekończącego się formatowania (black, prettier) oraz przekraczana timeout'ów podprocesów.
-   - Zapewnij odizolowanie środowiska; modyfikacje i formatowanie zawsze muszą dotyczyć wyłącznie tymczasowej formy, uniemożliwiającej wlanie się wadliwych testów do głównej struktury.
+4. **Considerations and test isolation:**
+   - Make sure to handle "Rainy-Day cases," especially regarding infinite tool invocations, unending formatting loops (black, prettier), and subprocess timeout violations.
+   - Ensure environment isolation; modifications and formatting must always apply to temporary states only, preventing broken tests from leaking into the main structure.
 
-5. **Dokumentacja i kod:**
-   - Dodaj bardzo jasne dokumentacje sygnatur do logiki wyjścia planistycznego względem terminala użytkownika i komunikacji Human-in-The-Loop.
-   - Zostaw ustrukturyzowane notki wyjaśniające implementację mechanizmów izolacyjnych. Pamiętaj, że każdy zapis musi dać się wytłumaczyć i uzgodnić w CLI.
+5. **Documentation and code:**
+   - Add very clear signature documentation regarding the planning output logic targeting the user's terminal and Human-in-The-Loop communication.
+   - Leave structured notes explaining the implemented isolation mechanisms. Remember that every notation must be explainable and acceptable within the CLI.
 
-Po zakończeniu bieżącej sesji kodowania upewnij się, że nie wygenerowałeś niczego, co łamie autonomiczne zakazy np. bezpośredniego zaciągnięcia pull / commit do brancha "main" lub "master".
+At the end of your current coding session, verify that you haven't generated anything violating the autonomous restrictions, such as directly issuing a pull / commit to the "main" or "master" branch.
 
-Jeśli musisz przyjąć założenia wykraczające poza PRD i zdefiniowane dotychczas reguły lub masz pytania dot. Pydantic AI, opisz je do mnie w podsumowaniu wygenerowanego kroku. Zawsze trzymaj się podejścia: Bezpieczeństwo i Niewidzialność Zmian ponad wszystko.
+If you must make assumptions expanding beyond the PRD and defined rules, or if you have questions regarding Pydantic AI, detail them to me in the summary of the generated step. Always abide by the principle: Security and Invisibility of Changes Above All.

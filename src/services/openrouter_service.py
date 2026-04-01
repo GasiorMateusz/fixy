@@ -18,9 +18,9 @@ T = TypeVar("T", bound=BaseModel)
 
 class OpenRouterLLMService(LLMServiceInterface):
     """
-    Główna klasa integracyjna wykorzystująca framework Pydantic AI do łączenia się
-    ze środowiskiem OpenRouter. Wspiera bezpieczeństwo i determinizm odpowiedzi
-    wymuszając Structured Outputs dla obiektów Pydantic.
+    Main integration class using the Pydantic AI framework to connect with
+    the OpenRouter environment. Supports response security and determinism
+    by enforcing Structured Outputs for Pydantic objects.
     """
 
     def __init__(
@@ -31,25 +31,25 @@ class OpenRouterLLMService(LLMServiceInterface):
         site_url: Optional[str] = None,
         site_name: Optional[str] = None
     ) -> None:
-        # 1. Konfiguracja domyślna z modeli wejściowych
+        # 1. Default configuration from input models
         self.config = config or LLMConfig()
         self.exec_config = exec_config or ExecutionConfig()
 
-        # 2. Ładowanie zmiennych z ukrytego .env.agent. Zabezpieczenie izolacji kluczy.
+        # 2. Load variables from hidden .env.agent. Protects key isolation.
         dotenv.load_dotenv(dotenv_path=self.exec_config.env_file_path)
         
-        # 3. Weryfikacja pobranego klucza - zabezpieczenie "Błędy Autoryzacyjne"
+        # 3. Verify fetched key - protection against "Authorization Errors"
         resolved_api_key = api_key or os.getenv("OPENROUTER_API_KEY")
         if not resolved_api_key:
             raise ValueError(
-                f"Brak klucza API (OPENROUTER_API_KEY). "
-                f"Upewnij się, że .env jest przypięty m.in do: {self.exec_config.env_file_path}"
+                f"Missing API key (OPENROUTER_API_KEY). "
+                f"Ensure .env is pinned to eg: {self.exec_config.env_file_path}"
             )
 
         resolved_site_url = site_url or os.getenv("OPENROUTER_SITE_URL", "https://fixy-agent.local")
         resolved_site_name = site_name or os.getenv("OPENROUTER_SITE_NAME", "FixyAgent")
 
-        # 4. Asynchroniczny klient HTTP z dedykowanymi nagłówkami dla OpenRouter
+        # 4. Asynchronous HTTP client with dedicated headers for OpenRouter
         headers = {
             "HTTP-Referer": resolved_site_url,
             "X-Title": resolved_site_name,
@@ -61,7 +61,7 @@ class OpenRouterLLMService(LLMServiceInterface):
             default_headers=headers
         )
 
-        # 5. Inicjalizacja instancji head dla pod-modelu docelowego we frameworku Pydantic AI
+        # 5. Initialize the head instance for the target sub-model in the Pydantic AI framework
         self.model = OpenAIModel(
             model_name=self.config.default_model, 
             openai_client=self._openai_client
@@ -75,13 +75,13 @@ class OpenRouterLLMService(LLMServiceInterface):
         **kwargs: Any
     ) -> T:
         """
-        Zmusza LLM do wygenerowania twardego obiektu klasy schema_cls zapobiegając halucynacjom 
-        na poziomie definicji schem. 
+        Forces the LLM to generate a hard object of class schema_cls preventing hallucinations 
+        at the schema definition level. 
         """
         agent = Agent(
             model=self.model,
             result_type=schema_cls,
-            system_prompt=system_message or "Jesteś rygorystycznym agentem ewaluacyjnym, odpowiadającym wyłącznie poprawnym JSONem."
+            system_prompt=system_message or "You are a strict evaluation agent, answering exclusively with valid JSON."
         )
 
         model_settings = {
@@ -102,13 +102,13 @@ class OpenRouterLLMService(LLMServiceInterface):
             response = await _run_agent_with_retry()
             return response.data
         except (UnexpectedModelBehavior, ValidationError) as e:
-            # Właściwa odpowiedź z iniekcją lub ułomnością formatowania (niezrozumienia schema_cls)
-            # Biznes powinien przechwycić RuntimeError i dopisać retry do ExecutionTraceLog.
-            raise RuntimeError(f"Błąd walidacji struktur generowanych od LLM: {str(e)}") from e
+            # Valid response with injection or formatting failure (schema_cls misunderstanding)
+            # Business should catch RuntimeError and append retry to ExecutionTraceLog.
+            raise RuntimeError(f"Error validating structured generation from LLM: {str(e)}") from e
         except tenacity.RetryError as e:
-             raise ConnectionError(f"Wyczerpano limit HTTP ({self.exec_config.http_max_retries} prób) wywołań. FAIL_SAFE_TRIGGERED.") from e
+             raise ConnectionError(f"HTTP call limit exhausted ({self.exec_config.http_max_retries} attempts). FAIL_SAFE_TRIGGERED.") from e
         except Exception as e:
-            raise ConnectionError(f"Krytyczny błąd sieci/API dla modelu w toku pętli: {str(e)}") from e
+            raise ConnectionError(f"Critical network/API error for model during loop: {str(e)}") from e
 
     async def stream_chat(
         self, 
@@ -117,11 +117,11 @@ class OpenRouterLLMService(LLMServiceInterface):
         **kwargs: Any
     ) -> AsyncGenerator[str, None]:
         """
-        Strumieniuje znaki odpowiedzi celem czytelnego drukowania zdarzeń w CLI dla widza.
+        Streams response characters to clearly print events in CLI for the viewer.
         """
         agent = Agent(
             model=self.model,
-            system_prompt=system_message or "Jesteś pomocnym i inteligentnym agentem."
+            system_prompt=system_message or "You are a helpful and intelligent agent."
         )
 
         model_settings = {
@@ -144,13 +144,13 @@ class OpenRouterLLMService(LLMServiceInterface):
                 async for chunk in result.stream():
                     yield chunk
         except tenacity.RetryError as e:
-             raise ConnectionError("Wyczerpano limit połączeń podczas startu strumienia. Trigger: FAIL_SAFE_TRIGGERED.") from e
+             raise ConnectionError("Connection limit exhausted during stream start. Trigger: FAIL_SAFE_TRIGGERED.") from e
         except Exception as e:
-            raise ConnectionError(f"Wystąpił błąd w strumieniowaniu odpowiedzi psujący politykę ubezpieczeń: {str(e)}") from e
+            raise ConnectionError(f"Error occurred while streaming response breaking insurance policy: {str(e)}") from e
 
     def set_model(self, model_name: str) -> None:
         """
-        Zmienia w locie obsługiwany model np. między etapami (orchestator -> gakepeeper).
+        Changes the supported model on the fly, e.g. between stages (orchestrator -> gatekeeper).
         """
         self.config.default_model = model_name
         self.model = OpenAIModel(

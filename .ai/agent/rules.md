@@ -5,7 +5,7 @@ This document outlines the core development rules, behavioral guidelines, and ar
 ## 1. Tech Stack
 - **Language**: Python (strictly typed, use type hints everywhere).
 - **Agent Framework**: Pydantic AI.
-- **LLM Provider**: Gemini (via OpenRouter jako API proxy). `LLMConfig.default_model` definiuje model bazowy; `OrchestratorConfig` nadpisuje go per etap (`planning_model`, `gatekeeper_model`).
+- **LLM Provider**: Gemini (via OpenRouter as an API proxy). `LLMConfig.default_model` defines the base model; `OrchestratorConfig` overrides it per stage (`planning_model`, `gatekeeper_model`).
 - **Code Formatters**: Black (for Python), Prettier (for frontend/other code).
 
 ## 2. Python & Pydantic AI Guidelines
@@ -24,7 +24,7 @@ This document outlines the core development rules, behavioral guidelines, and ar
 
 ## 4. Security & Environment Rules
 1. **Secure Configuration**: Load environment variables exclusively from the local `.env.agent` file.
-2. **Key Isolation**: The sandbox environment where code is tested must be fully isolated from global keys. API keys (like the Gemini API key) must be held securely by the Orcherstrator and never injected into or leaked by the testing sub-environments.
+2. **Key Isolation**: The sandbox environment where code is tested must be fully isolated from global keys. API keys (like the Gemini API key) must be held securely by the Orchestrator and never injected into or leaked by the testing sub-environments.
 
 ## 5. Git & State Management
 1. **Branch Isolation**: All agent-authored changes MUST be committed to a distinct, newly created Git branch specific to the Markdown task. Branch naming convention: `fixy/task-<id>` (e.g. `fixy/task-001`). The slash acts as a Git namespace separator.
@@ -32,5 +32,5 @@ This document outlines the core development rules, behavioral guidelines, and ar
 3. **Dirty Working Tree Guard**: The Git Manager MUST refuse to start if the current working tree has uncommitted changes. The CLI must display a clear, actionable error message explaining why and how to resolve it (e.g., `git stash` or `git commit`).
 
 ## 6. Input & Conventions
-1. **Task Input Format**: All task submissions must follow the structure defined in `task-template.md` (project root). Required sections: `## Definicja problemu (*)`, `## Oczekiwany rezultat (*)`. Optional section: `## Proponowane rozwiązanie`.
+1. **Task Input Format**: All task submissions must follow the structure defined in `task-template.md` (project root). Required sections: `## Problem definition (*)`, `## Expected result (*)`. Optional section: `## Proposed solution`.
 2. **Configuration Model**: Execution-level settings (subprocess timeouts, `.env.agent` path, allowed formatters) are managed via the `ExecutionConfig` Pydantic model, separate from LLM-level settings in `LLMConfig`.

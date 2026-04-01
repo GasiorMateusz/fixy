@@ -9,9 +9,9 @@ if TYPE_CHECKING:
 
 class GitManager:
     """
-    Hermetyczny menedżer operacji Git.
-    Operuje wyłącznie przez subprocess (git CLI), nigdy przez shell=True.
-    Blokuje merge/push. Tworzy dedykowane branche fixy/task-XXX.
+    Hermetic Git operations manager.
+    Operates exclusively via subprocess (git CLI), never via shell=True.
+    Blocks merge/push. Creates dedicated fixy/task-XXX branches.
     """
 
     def __init__(
@@ -20,13 +20,13 @@ class GitManager:
         oem: "OfflineExecutionManager",
     ) -> None:
         self._project_root = project_root
-        self._oem = oem  # instancja OEM dla współdzielonego sandboksa
+        self._oem = oem  # OEM instance for shared sandbox
         self._run = self._oem._run_subprocess
 
     async def check_dirty_tree(self) -> None:
         """
-        Sprawdza czystość drzewa roboczego (git status --porcelain).
-        Rzuca GitDirtyWorkingTreeError jeśli repozytorium jest brudne.
+        Checks if the working tree is clean (git status --porcelain).
+        Raises GitDirtyWorkingTreeError if the repository is dirty.
         """
         result = await self._run(
             ["git", "status", "--porcelain"],
@@ -35,12 +35,12 @@ class GitManager:
 
         if result.stdout.strip():
             raise GitDirtyWorkingTreeError(
-                "Repozytorium zawiera niezacommitowane zmiany.\n"
-                "Wykonaj 'git stash' lub 'git commit' przed uruchomieniem fixy."
+                "Repository contains uncommitted changes.\n"
+                "Run 'git stash' or 'git commit' before running fixy."
             )
 
     async def get_current_branch(self) -> str:
-        """Zwraca nazwę bieżącej gałęzi (git rev-parse --abbrev-ref HEAD)."""
+        """Returns the current branch name (git rev-parse --abbrev-ref HEAD)."""
         result = await self._run(
             ["git", "rev-parse", "--abbrev-ref", "HEAD"],
             cwd=self._project_root,
@@ -49,8 +49,8 @@ class GitManager:
 
     async def create_branch(self, task_id: str) -> GitBranchConfig:
         """
-        Tworzy nowy branch fixy/task-<id> na bazie aktualnej gałęzi.
-        Przechodzi na nowy branch (git checkout -b).
+        Creates a new branch fixy/task-<id> based on the current branch.
+        Switches to the new branch (git checkout -b).
         """
         base_branch = await self.get_current_branch()
         branch_name = f"fixy/task-{task_id}"
@@ -71,8 +71,8 @@ class GitManager:
         base_branch: Optional[str] = None,
     ) -> str:
         """
-        Generuje diff zmian. Jeśli podano base_branch, porównuje z nim.
-        W przeciwnym razie porównuje z HEAD (staged + unstaged).
+        Generates changes diff. If base_branch is provided, compares with it.
+        Otherwise compares with HEAD (staged + unstaged).
         """
         if base_branch:
             cmd = ["git", "diff", f"{base_branch}..HEAD"]
@@ -84,7 +84,7 @@ class GitManager:
 
     async def commit_changes(self, message: str) -> CommandExecutionResult:
         """
-        Commituje wszystkie zmiany na bieżącym branchu.
+        Commits all changes on the current branch.
         1. git add -A
         2. git commit -m <message>
         """

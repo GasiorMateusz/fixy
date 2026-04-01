@@ -1,90 +1,90 @@
-# Dokument wymagań produktu (PRD) - fixy
+# Product Requirements Document (PRD) - fixy
 
-## 1. Przegląd produktu
-Produkt "fixy" to system oparty na agentach AI wyposażony w pętlę rozumowania (Reasoning Loop), składający się z wyspecjalizowanych sub-agentów zoptymalizowanych do rozwiązywania prostych zadań programistycznych oraz naprawy drobnych błędów. Projekt wdrażany jest jako narzędzie CLI zbudowane w języku Python. Narzędzie priorytetyzuje możliwie najniższy stopień halucynacji dzięki ścisłemu ograniczaniu kontekstu udostępnianego modelom, środowisku działającemu w trybie offline i zintegrowanemu procesowi "Human-in-the-loop". Rozwiązanie minimalizuje zakres i czas pracy programisty - od zgłoszenia defektu plikiem Markdown do otrzymania bezpiecznie sformatowanego, przetestowanego (w izolacji) kodu umieszczonego na nowym branchu w repozytorium Git.
+## 1. Product Overview
+The "fixy" product is an AI agent-based system equipped with a Reasoning Loop, consisting of specialized sub-agents optimized for solving simple programming tasks and fixing minor bugs. The project is deployed as a CLI tool built in Python. The tool prioritizes the lowest possible degree of hallucinations by strictly limiting the context provided to the models, operating in an offline environment, and integrating a "Human-in-the-loop" process. The solution minimizes the scope and time of a developer's work - from reporting a defect via a Markdown file to receiving safely formatted, tested (in isolation) code placed on a new branch in a Git repository.
 
-## 2. Problem użytkownika
-Programiści często marnują cenny czas na ręczną lokalizację drobnych błędów, kompilowanie środowisk usterkowych i przygotowywanie do nich kontekstu, by w ogóle móc wspomóc się współczesnymi modelami AI. Głównymi bolączkami programistów w użyciu obecnych narzędzi są: brak ustrukturyzowanej formy wprowadzania domeny problemu, halucynacje modeli LLM tworzące niepowiązane, inwazyjne lub formatowo błędne zmiany w reszcie komponentów kodu, oraz konieczność samodzielnego manualnego testowania po ich akcjach. Użytkownicy potrzebują zaufanego, autonomicznego (ale w pełni weryfikowalnego) asystenta. Asystent ten powinien skutecznie rozwiązywać konkretne i drobne problemy w sposób bezzinwazyjny dla niepowiązanego kodu (praca na gałęziach Git i środowiskowy izolacjonizm) i wymagać od programisty interakcji jedynie jako osoby zatwierdzającej precyzyjny plan i gotowy rezultat na samej końcówce.
+## 2. User Problem
+Developers often waste valuable time manually locating minor bugs, compiling faulty environments, and preparing context for them, just to be able to use modern AI models effectively. The main pain points for developers using current tools are: the lack of a structured way to input the problem domain, LLM hallucinations creating unrelated, invasive, or formatting-incorrect changes in other code components, and the necessity to manually test the code after their actions. Users need a trusted, autonomous (but fully verifiable) assistant. This assistant should effectively solve specific and minor problems in a non-invasive way for unrelated code (working on Git branches and environmental isolation) and require interaction from the developer only as a person approving a precise plan and the final result at the very end.
 
-## 3. Wymagania funkcjonalne
-- Rejestracja zgłoszeń: Zgłoszenia zadań (definicja problemu, proponowane rozwiązanie, i oczekiwane rezultaty) przyjmowane są jako ustrukturyzowane informacje sformatowane stricte przez pliki Markdown na wejściu aplikacji.
-- Architektura CLI: Narzędzie obsługiwane z poziomu terminala, zbudowane wokół frameworku Python, zapewniające szybkie operacje i natywne możliwości dla nadpisywania promptów z wnętrza aplikacji.
-- Orkiestracja zadań: Główny Agent (Orkiestrator) zarządza logiką planowania operacji po analizie wejścia i deleguje rozłożenie pracy na wyspecjalizowane sub-modele LLM, adaptując ich wybór pod skomplikowanie samego etapu pętli.
-- Minimalizacja kontekstu: System drastycznie ogranicza wielkość kontekstu pobieraną z projektu (np. przy pomocy analiz i parsowania drzew AST), dla redukcji szumu i halucynacji modeli.
-- Tryb Klaryfikacji: W razie braku możliwości zbudowania solidnego planu na podstawie pliku wejściowego, wykonana zostanie przerwa i rzutowanie żądania o doprecyzowanie dla użytkownika.
-- Weryfikacja planu przed wykonaniem (Human-in-the-loop): Wymóg akceptacji kroków rozwiązywania od człowieka (decyzja Y/N) zanim środki API zaczną służyć do fizycznego wprowadzania kodu i jego wnikliwej procedury.
-- Środowisko Offline: Gwarancja kompilowania oraz testowania nowego kodu używając dedykowanych dokumentacji repozytorium tylko i wyłącznie w separowanym, offline środowisku i załadowanego wyłącznie poprzez narzucony na to `.env.agent`. Brak możliwości wycieku na zewnątrz na etapie weryfikacji.
-- Walidacja Bramkarza: Różny od kodującego sub-agent (Bramkarz) rygorystycznie przeprowadzający bezwzględny audyt z generowanym logiem poprawności testów.
-- Audyt i Raportowanie decyzyjne: Tworzenie szczegółowego zapisu z operacji (Execution Trace Log), wypluwającego ślad całego procesowania deweloperskiego w systemie.
-- Formatter Kodu: Wymuszenie pomiędzy zakresem asystenta kodującego sprzężenie gotowego pliku przez narzędzia dla języka w obrębie danego projektu na zewnątrz skryptu modelu (np. Prettier, Black), stabilizując to jak wyglądają edycje.
-- Kontrola Wydatków Pętli: Funkcja Fail-safe, tzn. wdrożony, twardy "budżet zadania" określający maksymalną liczbę iteracyjnej pętli. Np: duża pula prób dla dopieszczania znaków i bardzo rygorystyczna, zminimalizowana ilość powrotów ze zrujnowania planowanych działań wymuszająca zatrzymanie operacji by oszczędzić użytkownikowi środki z API podpiętego LLMa.
-- Zarządzanie Git: Przeprowadzanie modyfikacji, komitowania oraz generowanych na wyjściu poprawionych logów i różnic do zweryfikowania przez wyłącznie nowy branch narzędzia GIT, z permanentnym zablokowaniem systemu przed automatycznymi połączeniami do głównego ujęcia brancha z głównej gałęzi lokalnej lub głównej chmury. Modyfikacje wolno robić na istniejących strukturach projektowych lub po potwierdzeniu powoływać na zadane potrzeby nowy czysty plik projektowy.
+## 3. Functional Requirements
+- Task Registration: Task requests (problem definition, proposed solution, and expected results) are accepted as structured information strictly formatted by input Markdown files.
+- CLI Architecture: The tool is operated from the terminal, built around the Python framework, ensuring fast operations and native capabilities for overriding prompts from within the application.
+- Task Orchestration: The Main Agent (Orchestrator) manages the logic of planning operations after analyzing the input and delegates the breakdown of work to specialized LLM sub-models, adapting their selection to the complexity of the loop stage itself.
+- Context Minimization: The system drastically limits the size of the context taken from the project (e.g., using analysis and AST parsing), to reduce noise and model hallucinations.
+- Clarification Mode: In the absence of the possibility of building a solid plan based on the input file, a pause will be executed, and a request for clarification will be projected to the user.
+- Plan Verification before execution (Human-in-the-loop): The requirement for human acceptance of the resolution steps (Y/N decision) before API resources are used to physically input the code and its rigorous procedure.
+- Offline Environment: Guarantee of compiling and testing new code using the repository's dedicated documentation solely in a separated, offline environment and loaded exclusively through the imposed `.env.agent`. No possibility of external leakage during the verification stage.
+- Gatekeeper Validation: A distinct from the coding sub-agent (Gatekeeper) that strictly conducts an absolute audit with a generated test correctness log.
+- Audit and Decision Reporting: Creation of a detailed operation record (Execution Trace Log), outputting the trace of all developer processing in the system.
+- Code Formatter: Enforcing the combination of the finished file by tools for the given language within the project outside the model script (e.g., Prettier, Black) between the scope of the coding assistant, stabilizing how the edits look.
+- Loop Expense Control: A Fail-safe feature, i.e., an implemented, hard "task budget" determining the maximum number of the iterative loop. For example: a large pool of attempts for polishing characters and a very strict, minimized number of returns from ruined planned actions forcing operations to halt to save the user's connected LLM API funds.
+- Git Management: Performing modifications, committing, and generating output corrected logs and differences to be verified exclusively by a new tool GIT branch, with permanent blocking of the system from automatic merges to the main view of the branch from the main local branch or the main cloud. Modifications are allowed on existing project structures or, upon confirmation, to spawn a new clean project file for specific needs.
 
-## 4. Granice produktu
-- Zakres Wspieranych Platform: MVP zapewnia funkcjonalne zintegrowanie na tylko dla repozytoriów bazujących o kod połączony technologii TypeScript, GO, lub język Python.
-- Brak Metryk Automatyzacji i Benchmarków Skuteczności: Ustalone dokładne numeryczne targety, wartości wskaźnika procentowego przejść rygorystycznych oraz liczbowe progi oceniające bezawaryjność na środowisku są w oparciu o decyzyjną strategię pominięte twardo z obecnej iteracji tworzenia PRD.
-- Brak autonomicznego merge'owania: Agent pod żadnym pozorem nie potrafi dokonywać wepchnięcia logów bez ręcznego review i zmergeowania kodu gotowego z główną strukturą gałęzi repozotoryjnej.
-- Brak Long-Term Memory (Zasada Plugin-Ready): Koncepcja posiadania stałej bazy pamięciowej wektorowej systemu RAG dla repozytoriów została przygotowana, tak aby uwzględnić otwartość architektury przed aktualizacjami, ale sama implementacja, generowanie embeddingów itd jest ściśle wycięta fizycznie z obszaru roboczego aplikacji CLI tworzącej MVP.
+## 4. Product Boundaries
+- Supported Platforms Scope: The MVP provides functional integration only for repositories based on connected TypeScript, GO, or Python technologies.
+- No Automation Metrics and Efficacy Benchmarks: Specific numerical targets, percentage indicator values of rigorous passes, and numerical thresholds evaluating reliability on the environment are strictly omitted from the current iteration of the PRD creation based on decision-making strategy.
+- No autonomous merging: Under no circumstances can the agent push logs without a manual review and merge the finished code with the main repository branch structure.
+- No Long-Term Memory (Plugin-Ready Principle): The concept of having a permanent vector memory base of the RAG system for repositories has been prepared to consider architectural openness for updates, but the implementation itself, generating embeddings, etc., is strictly physically cut out of the workspace of the CLI application creating the MVP.
 
-## 5. Historyjki użytkowników
+## 5. User Stories
 
 - **US-001**
-  - **Tytuł:** Deklaratywne wprowadzanie założeń błędu (Zgłoszenie Wejściowe)
-  - **Opis:** Jako deweloper chcę uzupełnić krótki plik `.md` o ustrukturyzowanej formie by zgłosić zadanie (problem, ścieżka naprawy, oczekiwany rezultat) uruchamiając go w CLI bez ręcznego wprowadzania poleceń odnośnie wytycznych, aby zaoszczędzić i skrócić czas konfiguracji środowiskowej.
-  - **Kryteria akceptacji:** 
-    - Narzędzie rozpoznaje i poprawnie czyta zawartość składni wprowadzanych w strukturach wejścia plików zgodnych jako format markdown.
-    - Orkiestrator odbiera zapisaną składnie.
+  - **Title:** Declarative input of bug assumptions (Input Request)
+  - **Description:** As a developer, I want to fill out a short `.md` file with a structured form to submit a task (problem, repair path, expected result) running it in the CLI without manually typing instructions regarding guidelines, to save and shorten environmental setup time.
+  - **Acceptance Criteria:** 
+    - The tool recognizes and correctly reads the content of the syntax entered in the input file structures conformant to the markdown format.
+    - The Orchestrator receives the saved syntax.
 
 - **US-002**
-  - **Tytuł:** Interaktyczna klaryfikacja na braku precyzji w wymaganiach wejściowych
-  - **Opis:** Jako użytkownik żądam, by aplikacja nie przystąpiła w ciemno i w halucynacji do wykonywania pustej lub domyślej iteracji nad kodem i prosiła o szczegóły, jeżeli plik deweloperski zawiera niepoprawne lub niewystarczające zapisy.
-  - **Kryteria akceptacji:**
-    - Jeżeli dane z Markdown uniemożliwiają przygotowanie rzetelnego planu Orkiestratorowi, aplikacja pauzuje logikę działań agentów.
-    - Konsola na ekranie oczekuje zwrotnego doprecyzowania wpisując precyzyjny monit wprost użytkownikowi do pętli do ustosunkowania i nadpisania luk braku danych planowych za nim przejdzie krok do API modeli.
+  - **Title:** Interactive clarification upon lack of precision in input requirements
+  - **Description:** As a user, I demand that the application does not blindly proceed with a hallucinated empty or default iteration over the code and asks for details if the developer file contains incorrect or insufficient records.
+  - **Acceptance Criteria:**
+    - If the markdown data prevents the Orchestrator from preparing a reliable plan, the application pauses agent logic operations.
+    - The terminal console awaits a return clarification by displaying a precise prompt directly to the user in the loop to relate to and overwrite missing planning data before moving to the model API step.
 
 - **US-003**
-  - **Tytuł:** Akceptacja procesu na architekturze Human-in-The-Loop
-  - **Opis:** Jako użytkownik po zaplanowaniu przez Orkiestratora wymagam opcji akceptacji, odrzucania pliku lub poddawania obiekcji zanim budżet zostanie wyeskalowany na agenty programistyczne, by na 100 procent zgadzać się i ocenić proponowane do edycji oraz do ewentualnego tworzenia nowe ścieżki plików projektowych.
-  - **Kryteria akceptacji:**
-    - Orkiestrator oddaje blok planów prosto do wglądy w terminalu CLI.
-    - System z zawieszeniem asynchronicznym pozwala mi manualnie interaktywnie zdecydować co należy robić, kontynuować (Y) czy definitywnie zamykać system w odesłaniu zaniechania działań (N).
+  - **Title:** Process acceptance on Human-in-The-Loop architecture
+  - **Description:** As a user, after the Orchestrator has planned, I require the option to accept, reject the file, or raise objections before the budget is escalated to programming agents, to 100 percent agree with and assess the proposed edits and potential new project file paths to be created.
+  - **Acceptance Criteria:**
+    - The Orchestrator outputs the block of plans straight to view in the CLI terminal.
+    - The system with asynchronous suspension allows me to manually and interactively decide what needs to be done, continue (Y), or definitively shut down the system dismissing the actions (N).
 
 - **US-004**
-  - **Tytuł:** Bezpieczne wykonywanie logiki i brak nadpisów środowiskowych (Offline)
-  - **Opis:** Jako użytkownik nie wymagam integracji na repo i obawiam się o zepsute lokalne testy i zależności więc praca musi odbyć za hermetyczną powłoką, w odizolowanym i autonomicznym środowisku testowym wspierającym sprawdzanie poleceń po kompilatorach wyłowionych przez agentów z dokumentu offline.
-  - **Kryteria akceptacji:**
-    - Testy przechodzą przy użyciu własności środowiska tylko z dostosowanym plikiem konfiguracji pobranym offline z `.env.agent`.
-    - Moduły działającego środowiska odpalające build / npm / test, nie mają bezpośredniego dostępu wycieków ani interakcji otoczenia serwerowego ponad swoje odgraniczenia.
+  - **Title:** Safe execution of logic and lack of environmental overwrites (Offline)
+  - **Description:** As a user, I do not require repo integration and I fear broken local tests and dependencies, so work must take place behind a hermetic shell, in an isolated and autonomous test environment supporting the verification of commands from compilers extracted by agents from an offline document.
+  - **Acceptance Criteria:**
+    - Tests pass using environment properties only with the adjusted config file downloaded offline from `.env.agent`.
+    - Modules of the running environment initiating build / npm / test do not have direct access to leaks or interaction with the server environment beyond their boundaries.
 
 - **US-005**
-  - **Tytuł:** Izolowana praca kontrolera oraz estetyka logiki dla linterów
-  - **Opis:** Jako programista chcę mieć zagwarantowane że w plikach zmiana została poprawnie skontrolowana przez Bramkarza pod nadzorem estetycznym po poprawkach sub-agenta po to, abym nie musiał czytać kodu zdezorganizowanego podczas oceny review.
-  - **Kryteria akceptacji:**
-    - W CLI uruchamia się bez błędów podłączony we fresh-loop Prettier i Black.
-    - Brak odrzuceń wizualnie generowanego ułożenia pętlą dla agenta Bramkarza po poprawnie formatowanym narzuceniu na zapisie na fizycznych i testowych plikach po interakcji skryptu do agenta w kodzie.
+  - **Title:** Isolated controller work and logic aesthetics for linters
+  - **Description:** As a programmer, I want to be guaranteed that a change in the files has been properly controlled by the Gatekeeper under aesthetic supervision after corrections by a sub-agent so that I don't have to read disorganized code during an assessment review.
+  - **Acceptance Criteria:**
+    - Connected Prettier and Black launch without errors in a fresh-loop in the CLI.
+    - There are no rejections of the visually generated loop layout for the Gatekeeper agent after appropriately formatted imposition on the save in physical and test files following the script interaction with the agent in the code.
 
 - **US-006**
-  - **Tytuł:** Przydział wirtualny pętli naprawiających koszty API (Retries Limitation)
-  - **Opis:** Jako manager konta dewelopera przy zużyciu kredytów w modelu z API pragnę aby oprogramowanie dawało więcej limitu budżetowej na retry dla małych przejęzyczeń kodu, i odrzucało lub nie zżerało pętli tysiącami iteracji w failu uniemożliwiającym rozwiązanie z usterkami by chronić tokeny moich platform podczas awarii modeli kodujących.
-  - **Kryteria akceptacji:**
-    - Log pętli po ponowieniu nie weryfikuje nadzwyczaj limitowanych prób z błędami wyżej niż wpisane twardo przez dewelopera ilości (przypisanie max np 2 lub 3 globalne rearanżacje i restrykcje pod limit). 
-    - Zatrzymanie asystowania operacji (Fail-Safe), błąd w terminalu oraz zakończenie z odrzuconym taskiem ratujące dalsze iteracje testów w pętli do LLMa po wykorzystaniu pełnej pojemności dla wskazanego budżetu zadania.
+  - **Title:** Virtual allocation of fixing loops to API costs (Retries Limitation)
+  - **Description:** As an account developer manager, upon consuming credits in an API model, I desire that the software provides more budget limit for a retry regarding small code blunders, and rejects or doesn't consume thousands of loop iterations in a failure preventing resolution with bugs to protect my platform tokens during coding model outages.
+  - **Acceptance Criteria:**
+    - The loop log after a retry does not verify extraordinarily limited attempts with errors higher than the maximum attempts firmly set by the developer (assigning a max e.g. 2 or 3 global rearrangements and restrictions per limit). 
+    - Halting of assisting operations (Fail-Safe), a terminal error, and termination with a rejected task saving further test iterations in the LLM loop after using the full capacity for the designated task budget.
 
 - **US-007**
-  - **Tytuł:** Transparentny przegląd historii wyjściowej w Git i Log zamykający
-  - **Opis:** Jako odbiorca końcowy muszę zobaczyć pełny zapis "ciągu myślowego" systemu i opcję diff zatwierdzenia na bezpieczną gałąź przed wyjściem na main i czystym i zręcznym podsumowaniem na finisz przed ewentualną modyfikacją.
-  - **Kryteria akceptacji:**
-    - Generuje plik wypluty podsumowujący operacyjno-decyzyjny (Execution Trace Log).
-    - Zmiana wypisuje wizualizacje poleceń modyfikacji pod zatwierdzenie.
-    - Po zatwierdzeniu kod ląduje stworzony z kompletnym statusem commita na samodzielnym branchu na podstawie zmian tylko i wyłącznie bez modyfikacji kodu nie uwzględnionego w zadaniach per zadanie z markdownu.
+  - **Title:** Transparent review of output history in Git and closing Log
+  - **Description:** As the final recipient, I must see the full record of the system's "train of thought" and a diff approval option on a safe branch before going to main, and a clean and neat summary at the finish before potential modification.
+  - **Acceptance Criteria:**
+    - Generates an output operational-decision summary file (Execution Trace Log).
+    - The change displays command visualizations of the modification for approval.
+    - After approval, the created code lands with a complete commit status on an independent branch purely based on the changes without modifying code not included in the per-task tasks from the markdown.
 
 - **US-008**
-  - **Tytuł:** Bezpieczne przechowywanie logowań autoryzacji do modeli LLM
-  - **Opis:** Jako administrator dbający o zabezpieczenia wymagane do działania platformy lokalnej wymagam ścisłej weryfikacji tożsamości kluczy modelu przez agenta do API (np OPENAI_API_KEY) z poszanowaniem zabezpieczeń przed odczytem środowiskowych kluczy globalnych czy udostępnianiem poza bezpieczny zadeklarowany obszar uwierzytelnień, w sposób ukryty nie wpływający na generowany kod i udostępnione pule komend.
-  - **Kryteria akceptacji:**
-    - Agent odmawia wstrzymując autoryzację procesów planowania i nie startuje pętli modelu a jedynie wyrzuca wyjątek informacyjny w CLI wymuszający poprawne poświadczenia bez posiadania autorytetu dla logowania.
-    - System zaczerpuje zmienne dostępowe ukryte w `.env.agent` i odmawia wejścia procesom kompilatora lub skryptom lokalnym czy testom z odizolowania testowanego kodu wglądu lub modyfikacji czy odczytu do globalnej przestrzeni kluczy dla tych zmiennych. System chroni je na rzecz działania zapytań tylko agentowych z modułu operacyjnego połączeń Pythona w Orkiestratorze.
+  - **Title:** Secure storage of LLM model authorization logins
+  - **Description:** As an administrator caring about the security required for a local platform to operate, I demand strict verification of model key identity by the agent hitting the API (e.g. OPENAI_API_KEY) respecting protections preventing reading global environment keys or sharing outside the safely declared authentication zone, in a hidden way that doesn't affect the generated code and provided command pools.
+  - **Acceptance Criteria:**
+    - The agent refuses by halting planning processes authorization and does not start the model loop, but only throws an informational exception in the CLI forcing correct credentials without holding an authority to log in.
+    - The system fetches hidden access variables in `.env.agent` and denies access for compiler processes, local scripts, or tests reviewing from isolated tested code to view, read, or modify the global key space for these variables. The system protects them in favor of running agent-only queries from the Python connection operating module in the Orchestrator.
 
-## 6. Metryki sukcesu
-- Poprawność z Wymogami Narzędzi Kontrolnych: Stałe dostarczanie na Branch w stu procentach formata z Black lub Prettier dla plików.
-- Ślepe Zapobieganie Nieskończonym Awariom Pętli: Praca zabezpieczeń twardej struktury budżetu zadaniowego (Task Budget) z gwarancją niezawodności awaryjnego odcinania przed upływem kredytów (Fail-Safe), działającą za każdym uniemożliwionym scenariuszem awarii kompilacji i obron na modelu Bramkarza w testowaniu.
+## 6. Success Metrics
+- Conformance with Check Tool Requirements: Always delivering a 100 percent Black or Prettier format for files onto the Branch.
+- Blind Prevention of Infinite Loop Breakdowns: Operation of the hard task budget structure safeguards (Task Budget) with a guarantee of reliable emergency cutoff before credit exhaustion (Fail-Safe), functioning behind every impossible scenario of compilation breakdown and defenses on the Gatekeeper model during testing.

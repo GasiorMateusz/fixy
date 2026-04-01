@@ -12,8 +12,8 @@ from src.services.llm_factory import get_llm_service
 @pytest.mark.asyncio
 async def test_mock_llm_service_returns_structured_data():
     """
-    Test dla Kroku 6: Symulowanie działania LLM Service poprzez bezpieczne dry-runy
-    wymuszające zwrócenie prawidłowych typów ustrukturyzowanych (Structured Outputs).
+    Test for Step 6: Simulating LLM Service operation via safe dry-runs
+    forcing the return of correct structured types (Structured Outputs).
     """
     
     expected_response = OrchestratorEvaluation(
@@ -22,21 +22,21 @@ async def test_mock_llm_service_returns_structured_data():
             FileAction(
                 action_type=ActionType.MODIFY,
                 file_path="src/core.py",
-                description="Poprawa logiki błędu krytycznego."
+                description="Fix critical error logic."
             )
         ]
     )
     
-    # Powołujemy service poprzez wstrzykiwaną fabrykę
+    # Instantiate service through injected factory
     service = get_llm_service(mock_mode=True, mock_custom_result=expected_response)
     
-    # Mock generuje sztywny odlew
+    # Mock generates a rigid cast
     response = await service.generate_structured_response(
-        user_message="Znajdź i opisz bug z issue 552.",
+        user_message="Find and describe bug from issue 552.",
         schema_cls=OrchestratorEvaluation
     )
     
-    # Walidacja poprawności formatki
+    # Validate format correctness
     assert isinstance(response, OrchestratorEvaluation)
     assert response.is_actionable is True
     assert len(response.execution_plan) == 1
@@ -47,25 +47,25 @@ async def test_mock_llm_service_returns_structured_data():
 @pytest.mark.asyncio
 async def test_mock_llm_service_streams_successfully():
     """
-    Potwierdzenie bezpiecznego strumieniowania chunków tekstowych w mockowanym świecie.
+    Confirmation of secure streaming of text chunks in the mocked world.
     """
     service = get_llm_service(mock_mode=True)
     chunks = []
     
-    async for chunk in service.stream_chat(user_message="Powiedz coś."):
+    async for chunk in service.stream_chat(user_message="Say something."):
         chunks.append(chunk)
 
     assert len(chunks) == 5
-    assert "".join(chunks) == "MOCK: To jest potwierdzona zmockowana odpowiedź."
+    assert "".join(chunks) == "MOCK: This is a confirmed mocked response."
 
 def test_llm_factory_initializes_production_router():
     """
-    Dowód na to że fabryka bez użycia klauzuli mock zainicjalizuje OpenRouterLLMService, 
-    jednakże oczekuje .env z kluczem, przez co łapiemy ValueError gdy go brak by spełnić uwarunkowania FAIL_SAFE.
-    (Pomijamy uderzenie http - weryfikuje się warstwa startowa)
+    Proof that the factory without the mock clause will initialize OpenRouterLLMService, 
+    however it expects .env with key, which throws ValueError if missing to meet FAIL_SAFE requirements.
+    (We skip http hit - the startup layer is verified)
     """
     empty_exec_config = ExecutionConfig(env_file_path=".nie-ma-takiego.env")
     
-    # Złapie 'Brak klucza API' z racji autoryzacyjnej ochrony (Fail-Safe), jako że plik nie istnieje lub jest czysty
+    # Catches 'API key missing' due to auth protection (Fail-Safe), as the file doesn't exist or is empty
     with pytest.raises(ValueError, match="Brak klucza API"):
          get_llm_service(mock_mode=False, exec_config=empty_exec_config)
